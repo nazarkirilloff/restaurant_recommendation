@@ -18,8 +18,7 @@ const png = async (size) => {
 };
 const at = (path) => new URL(path, import.meta.url);
 const manifest = {
-  name: "Lab Results Portal",
-  short_name: "Lab Results",
+  // name and short_name are added by the build, from src/brand.json
   description: "Read your lab results on your own device.",
   id: "./",
   start_url: "./",
