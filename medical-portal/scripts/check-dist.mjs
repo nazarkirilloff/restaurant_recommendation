@@ -54,6 +54,10 @@ for (const [name, values] of policy) {
 // The CSP must come before any script so it applies to all of them.
 if (metas[0] && html.search(/<script\b/i) < metas[0].index) fail("CSP meta tag comes after a <script>");
 
+// The browser hashes scripts after HTML parsing, which rewrites these characters:
+// with one present the hash below would match while the browser blocks the page.
+if (/[\0\r]/.test(html)) fail("NUL or CR character in the page: browsers would compute other script hashes and block it");
+
 // --- 2. inline scripts are allowed by hash -------------------------------------
 const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
 for (const [, attrs, body] of scripts) {

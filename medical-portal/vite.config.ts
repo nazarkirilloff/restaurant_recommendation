@@ -107,7 +107,10 @@ function contentSecurityPolicy(): Plugin {
       // hashes match the final bytes.
       // Only the <head> is touched: the bundle's own code (in <body>) is already
       // minified and contains "<script>" strings of its own.
-      const raw = readFileSync(file, "utf8");
+      // The HTML parser turns NUL into U+FFFD and CR into LF, which would change a
+      // script after it was hashed. The minifier may emit both raw inside string
+      // and template literals, where an escape means the same.
+      const raw = readFileSync(file, "utf8").replace(/\0/g, "\\x00").replace(/\r/g, "\\r");
       const headEnd = raw.indexOf("</head>");
       if (headEnd < 0) throw new Error("CSP: </head> not found");
       const head = raw

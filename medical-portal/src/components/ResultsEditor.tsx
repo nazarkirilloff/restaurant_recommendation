@@ -47,7 +47,7 @@ export function ResultsEditor({ workbook, sheet: initialSheet, date: initialDate
   const today = isoDay(new Date());
   const date = parsedDate && day <= today && parsedDate.getFullYear() >= 1900 ? parsedDate : null;
   const categories = useMemo(() => [...new Set(draft.data.flatMap((s) => s.categories))], [draft]);
-  const key = (s: string, i: number) => `${s}\u0000${i}`;
+  const key = (s: string, i: number) => JSON.stringify([s, i]);
   const dirty = Object.keys(typed).length > 0 || draft !== workbook || marker.nameEn !== "" || marker.nameUa !== "";
 
   const close = () => {
