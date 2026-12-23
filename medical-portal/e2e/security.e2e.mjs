@@ -89,7 +89,10 @@ try {
       await page.setInputFiles("#file-input", f);
       const ok = await loaded(page);
       if (ok) {
-        for (const b of await page.locator("main button[aria-expanded=false]").all()) await b.click().catch(() => {});
+        // Opened one by one until none is closed: a list of locators taken up front
+        // goes stale as rows open, and each stale click waited out its 30 s timeout.
+        const closed = page.locator("main button[aria-expanded=false]");
+        while (await closed.count()) await closed.first().click();
         await page.mouse.move(200, 300);
         await page.getByRole("button", { name: /^Report$/ }).first().click();
         await page.waitForTimeout(200);
