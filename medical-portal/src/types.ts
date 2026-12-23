@@ -84,10 +84,18 @@ export interface InfoSheet {
   lines: string[];
 }
 
+/** Something that may explain a change: a medicine started, an illness, a diet. */
+export interface HealthEvent {
+  date: Date;
+  text: string;
+}
+
 export interface ParsedWorkbook {
   fileName: string;
   data: DataSheet[];
   info: InfoSheet[];
+  /** From the "Events" sheet, oldest first. */
+  events: HealthEvent[];
 }
 
 export type ParseErrorCode =

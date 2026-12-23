@@ -6,6 +6,8 @@ export interface ChartTheme {
   axis: string;
   tick: string;
   secondary: string;
+  /** Event markers (medicine started, illness…). */
+  event: string;
   /** Fill inside hollow (detection-limit) dots: the chart background. */
   surface: string;
 }
@@ -17,6 +19,7 @@ const LIGHT: ChartTheme = {
   axis: "rgb(148 163 184)", // slate-400
   tick: "rgb(100 116 139)", // slate-500
   secondary: "rgb(148 163 184)",
+  event: "rgb(124 58 237)", // violet-600
   surface: "rgb(255 255 255)",
 };
 
@@ -27,6 +30,7 @@ const DARK: ChartTheme = {
   axis: "rgb(71 85 105)", // slate-600
   tick: "rgb(148 163 184)", // slate-400
   secondary: "rgb(100 116 139)",
+  event: "rgb(167 139 250)", // violet-400
   surface: "rgb(15 23 42)", // slate-900
 };
 

@@ -85,5 +85,5 @@ export function resultOn(marker: Marker, date: Date | null): string {
 
 /** A blank workbook for people who start without a spreadsheet. */
 export function emptyWorkbook(): ParsedWorkbook {
-  return { fileName: "lab_results.xlsx", data: ["Blood", "Urine"].map((n) => rebuild(n, [])), info: [] };
+  return { fileName: "lab_results.xlsx", data: ["Blood", "Urine"].map((n) => rebuild(n, [])), info: [], events: [] };
 }

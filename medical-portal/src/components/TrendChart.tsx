@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import type { Marker, ReferenceRange } from "../types";
+import { createContext, useContext, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import type { HealthEvent, Marker, ReferenceRange } from "../types";
 import { formatDateLong, formatDateShort } from "../lib/format";
 import { chartScale, formatTick } from "../lib/chartScale";
 import { chartPoints, type ChartPoint } from "../lib/chartPoints";
@@ -14,6 +14,9 @@ interface Props {
   secondary?: ReferenceRange;
   unit?: string;
 }
+
+/** The user's events, drawn on every trend chart. */
+export const EventsContext = createContext<HealthEvent[]>([]);
 
 const HEIGHT = 256;
 const M = { top: 10, right: 16, bottom: 26, left: 48 };
@@ -37,6 +40,7 @@ export function TrendChart({ marker, active, secondary, unit }: Props) {
   const theme = chartTheme(useIsDark());
   const { t } = useI18n();
   const [wrap, width] = useWidth<HTMLDivElement>(640);
+  const events = useContext(EventsContext);
   const [selected, setSelected] = useState<number | null>(null);
   const data = chartPoints(marker);
 
@@ -62,6 +66,8 @@ export function TrendChart({ marker, active, secondary, unit }: Props) {
   const others = boundaryLines(secondary).filter((v) => v >= domain[0] && v <= domain[1]);
   const xTicks = timeTicks(t0, t1, Math.max(2, Math.min(6, Math.floor((width - M.left - M.right) / 90))));
   const hasCensored = data.some((d) => d.censored);
+  // Only events between the first and last result can be placed on this axis.
+  const marks = events.filter((e) => +e.date >= t0 && +e.date <= t1);
   const point: ChartPoint | null = selected === null ? null : data[selected];
 
   const onPointer = (e: PointerEvent<SVGSVGElement>) => {
@@ -129,6 +135,13 @@ export function TrendChart({ marker, active, secondary, unit }: Props) {
           {others.map((v) => (
             <line key={v} x1={M.left} x2={width - M.right} y1={y(v)} y2={y(v)} stroke={theme.secondary} strokeDasharray="4 3" strokeOpacity={0.7} />
           ))}
+          {marks.map((e, i) => (
+            <g key={i}>
+              <line x1={x(+e.date)} x2={x(+e.date)} y1={M.top} y2={HEIGHT - M.bottom} stroke={theme.event} strokeWidth={1.5} strokeDasharray="1 3" />
+              <circle cx={x(+e.date)} cy={M.top} r={8} fill={theme.event} />
+              <text x={x(+e.date)} y={M.top} dy="0.35em" textAnchor="middle" fontSize={10} fontWeight={600} fill={theme.surface}>{i + 1}</text>
+            </g>
+          ))}
           {/* the line and its dots: filled = measured, hollow = detection limit */}
           <path d={linePath(data, x, y)} fill="none" stroke={theme.line} strokeWidth={2} strokeLinejoin="round" />
           {data.map((p, i) => {
@@ -178,6 +191,12 @@ export function TrendChart({ marker, active, secondary, unit }: Props) {
             {t.chart.otherRange}
           </span>
         )}
+        {marks.map((e, i) => (
+          <span key={i} className="flex items-center gap-1.5">
+            <span className="flex h-4 w-4 items-center justify-center rounded-full bg-violet-600 text-[10px] font-semibold text-white dark:bg-violet-400 dark:text-slate-900">{i + 1}</span>
+            {formatDateLong(e.date, t.locale)}: {e.text}
+          </span>
+        ))}
         {hasCensored && (
           <span className="flex items-center gap-1.5">
             <span className="inline-block h-2.5 w-2.5 rounded-full border-[1.5px] border-teal-700 dark:border-teal-400" aria-hidden />

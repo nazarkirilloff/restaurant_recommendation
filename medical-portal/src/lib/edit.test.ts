@@ -33,6 +33,12 @@ describe("export", () => {
     },
   );
 
+  it("keeps events, in date order", () => {
+    const wb = { ...load("sample_lab_results.xlsx"), events: [{ date: new Date(2024, 2, 1), text: "=Started a statin" }, { date: new Date(2025, 0, 5), text: "Flu" }] };
+    expect(reread(wb).events).toEqual(wb.events);
+    expect(reread(wb).info).toEqual(wb.info);
+  });
+
   it("keeps numbers numeric and never writes formulas", () => {
     let wb = addMarker(emptyWorkbook(), "Blood", { nameEn: "=1+1", nameUa: "", category: "", standard: "<5", biohacker: "" });
     wb = setResults(wb, "Blood", day, [{ marker: 0, text: "4.2" }]);

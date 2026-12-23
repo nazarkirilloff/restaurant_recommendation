@@ -88,6 +88,7 @@ describe("convertWorkbook", () => {
     const wb: ParsedWorkbook = {
       fileName: "x",
       info: [],
+      events: [],
       data: [
         {
           name: "Blood",

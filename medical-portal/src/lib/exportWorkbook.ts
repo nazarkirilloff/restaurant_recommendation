@@ -40,5 +40,9 @@ export function exportWorkbook(wb: ParsedWorkbook): ArrayBuffer {
     ws["!cols"] = [28, 34, 20, 24, 28, ...s.dates.map(() => 11)].map((wch) => ({ wch }));
     XLSX.utils.book_append_sheet(book, ws, s.name);
   }
+  if (wb.events.length) {
+    const rows = wb.events.map((e) => [str(isoDay(e.date)), str(e.text)]);
+    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([[str("Date"), str("Event")], ...rows]), "Events");
+  }
   return XLSX.write(book, { type: "array", bookType: "xlsx" }) as ArrayBuffer;
 }

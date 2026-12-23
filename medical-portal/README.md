@@ -68,6 +68,9 @@ left by an earlier version is deleted on startup.
   layout, matched to your markers by exact names (Ukrainian, English, abbreviations), units
   converted when the factor is known, and every line is shown for checking before it is
   added. Scans (pictures) and password-protected files are not supported
+- **Events** (a medicine, an illness, a diet) drawn on every chart and kept in an "Events" sheet
+- **Compare two dates**, and **what to retest**: markers not tested for a period you choose,
+  with a calendar reminder that names no markers unless you ask it to
 - **Doctor report**: what needs attention, what came back into range, previous values
   and changes — print or save as PDF (A4)
 - **English / Українська** interface, including explanations; dark mode; keyboard

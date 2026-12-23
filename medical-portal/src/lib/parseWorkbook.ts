@@ -1,5 +1,5 @@
 import * as XLSX from "xlsx";
-import type { DataSheet, InfoSheet, Marker, Measurement, ParseResult } from "../types";
+import type { DataSheet, HealthEvent, InfoSheet, Marker, Measurement, ParseResult } from "../types";
 import { localDate, parseDateText } from "./format";
 import { parseValue } from "./parseValue";
 import { isNumericRange, parseReferenceRange } from "./parseReferenceRange";
@@ -179,15 +179,33 @@ function readDataSheet(
   return { name, markers, categories, dates };
 }
 
+/** The portal's own "Events" sheet: a date column and a text column. */
+function readEvents(name: string, ws: XLSX.WorkSheet, range: XLSX.Range): HealthEvent[] | null {
+  if (!/^(events?|події)$/i.test(name.trim())) return null;
+  const out: HealthEvent[] = [];
+  for (let r = range.s.r; r <= range.e.r; r++) {
+    const date = headerDate(cellAt(ws, r, range.s.c));
+    const text = cellText(cellAt(ws, r, range.s.c + 1));
+    if (date && text) out.push({ date, text });
+  }
+  return out.length ? out.sort((a, b) => +a.date - +b.date) : null;
+}
+
 /** Turns a SheetJS workbook into result sheets (wide layout) and info sheets. */
 export function parseWorkbook(wb: XLSX.WorkBook, fileName: string): ParseResult {
   const data: DataSheet[] = [];
   const info: InfoSheet[] = [];
+  let events: HealthEvent[] = [];
 
   for (const name of wb.SheetNames) {
     const ws = wb.Sheets[name];
     if (!ws || !ws["!ref"]) continue;
     const range = XLSX.utils.decode_range(ws["!ref"]);
+    const found = readEvents(name, ws, range);
+    if (found) {
+      events = found;
+      continue;
+    }
     const layout = detectLayout(ws, range);
     if (layout) {
       const sheet = readDataSheet(name, ws, range, layout);
@@ -208,5 +226,5 @@ export function parseWorkbook(wb: XLSX.WorkBook, fileName: string): ParseResult 
     };
   }
 
-  return { ok: true, workbook: { fileName, data, info } };
+  return { ok: true, workbook: { fileName, data, info, events } };
 }

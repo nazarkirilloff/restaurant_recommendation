@@ -1,3 +1,4 @@
+import { ArrowLeftRight, CalendarClock, Flag } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Disclaimer } from "./components/Disclaimer";
 import { TopBar } from "./components/TopBar";
@@ -15,6 +16,8 @@ import { convertWorkbook, type UnitSystem } from "./lib/units";
 import { useDeviceMemory } from "./hooks/useDeviceMemory";
 import { useI18n } from "./i18n/I18n";
 import { ResultsEditor } from "./components/ResultsEditor";
+import { EventsContext } from "./components/TrendChart";
+import { CompareDialog, EventsDialog, RetestDialog } from "./components/ToolDialogs";
 import { PdfImport } from "./components/PdfImport";
 import { emptyWorkbook } from "./lib/edit";
 import { downloadFile, exportInBrowser } from "./lib/exportInBrowser";
@@ -79,6 +82,7 @@ export default function App() {
   const [theme, toggleTheme] = useTheme();
   const { t } = useI18n();
   const [editor, setEditor] = useState<{ date?: Date; query?: string } | null>(null);
+  const [tool, setTool] = useState<"events" | "compare" | "retest" | null>(null);
   const [pdf, setPdf] = useState<File | null>(null);
   const [unsaved, setUnsaved] = useState(false);
   const [exportFailed, setExportFailed] = useState(false);
@@ -210,6 +214,7 @@ export default function App() {
   }
 
   return (
+    <EventsContext.Provider value={workbook.events}>
     <div className="min-h-screen">
       <Disclaimer />
       <TopBar
@@ -268,6 +273,22 @@ export default function App() {
                   }
                 : {})}
             >
+              <div className="no-print flex flex-wrap gap-2">
+                {(["compare", "events", "retest"] as const).map((k) => {
+                  const Icon = { compare: ArrowLeftRight, events: Flag, retest: CalendarClock }[k];
+                  return (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => setTool(k)}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                    >
+                      <Icon className="h-3.5 w-3.5" aria-hidden />
+                      {t.tools[k]}
+                    </button>
+                  );
+                })}
+              </div>
               <Summary
                 sheet={currentSheet}
                 mode={mode}
@@ -342,7 +363,17 @@ export default function App() {
           }}
         />
       )}
+      {tool === "events" && fileWorkbook && currentSheet && (
+        <EventsDialog
+          events={fileWorkbook.events}
+          onChange={(events) => applyEdit({ ...fileWorkbook, events }, currentSheet.name)}
+          onClose={() => setTool(null)}
+        />
+      )}
+      {tool === "compare" && currentSheet && <CompareDialog sheet={currentSheet} mode={mode} onClose={() => setTool(null)} />}
+      {tool === "retest" && <RetestDialog workbook={workbook} mode={mode} onClose={() => setTool(null)} />}
       {pdf && fileWorkbook && <PdfImport file={pdf} workbook={fileWorkbook} onSave={applyEdit} onClose={() => setPdf(null)} />}
     </div>
+    </EventsContext.Provider>
   );
 }
