@@ -32,7 +32,8 @@ const exactly = (name, ...values) => {
 };
 exactly("default-src", "'none'");
 exactly("connect-src", "'none'");
-exactly("worker-src", "blob:");
+exactly("worker-src", "blob:", "'self'"); // 'self' is for sw.js, checked in step 6
+exactly("manifest-src", "'self'");
 exactly("object-src", "'none'");
 exactly("frame-src", "'none'");
 exactly("base-uri", "'none'");
@@ -143,6 +144,22 @@ if (headersText !== null) {
   if (headerCsp !== `${metas[0]?.[1]}; frame-ancestors 'none'`) {
     fail("_headers CSP must equal the page's CSP plus frame-ancestors 'none'");
   }
+}
+
+// --- 6. the offline worker and the app manifest ------------------------------------
+const beside = (name) => {
+  try {
+    return readFileSync(new URL(name, headersFile), "utf8");
+  } catch {
+    fail(`dist/${name} is missing`);
+    return "";
+  }
+};
+const sw = beside("sw.js").replace(/^\s*\/\/.*$/gm, "");
+for (const [api, re] of Object.entries(NETWORK)) if (re.test(sw)) fail(`${api} found in sw.js`);
+if (/\bfetch\b(?!")|\bimport\b|addAll|\.add\(/.test(sw)) fail("sw.js may not load anything itself");
+for (const { src } of JSON.parse(beside("manifest.webmanifest") || '{"icons":[]}').icons) {
+  if (!src.startsWith("data:")) fail(`manifest icon loads a URL: ${src.slice(0, 60)}`);
 }
 
 // --- report -----------------------------------------------------------------------

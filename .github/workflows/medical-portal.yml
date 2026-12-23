@@ -97,4 +97,6 @@ jobs:
           path: |
             medical-portal/dist/index.html
             medical-portal/dist/_headers
+            medical-portal/dist/sw.js
+            medical-portal/dist/manifest.webmanifest
           if-no-files-found: error

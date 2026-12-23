@@ -220,7 +220,10 @@ g.onsuccess=()=>{const v=g.result;res(v?{keys:Object.keys(v).sort(),ct:v.ct?Arra
     const server = createServer((req, res) => {
       const port = server.address().port;
       if (req.url === "/") res.writeHead(200, { ...html, ...hostHeaders }).end(page0); // a host applying _headers
-      else if (req.url === "/bare/") res.writeHead(200, html).end(page0); // a host that can't set headers
+      else if (req.url === "/sw.js" || req.url === "/manifest.webmanifest") {
+        const type = req.url === "/sw.js" ? "text/javascript" : "application/manifest+json";
+        res.writeHead(200, { "Content-Type": type, ...hostHeaders }).end(readFileSync(join(root, "dist", req.url)));
+      } else if (req.url === "/bare/") res.writeHead(200, html).end(page0); // a host that can't set headers
       else if (req.url === "/frame" || req.url === "/frame-bare") {
         // The attacker's page, on another origin (localhost vs 127.0.0.1), embeds the portal.
         const target = `http://127.0.0.1:${port}${req.url === "/frame" ? "/" : "/bare/"}`;

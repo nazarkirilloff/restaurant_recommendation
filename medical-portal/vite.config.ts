@@ -10,7 +10,7 @@ import { viteSingleFile } from "vite-plugin-singlefile";
  * "nothing leaves your browser" enforced rather than promised: no network
  * connections of any kind (fetch/XHR/WebSocket/beacons), no external images,
  * scripts, styles, fonts, frames, forms or <base>. Scripts are allowed only by
- * hash, the worker only as blob:, and Trusted Types block DOM injection.
+ * hash, workers only as blob: (plus sw.js, the offline copy), and Trusted Types block DOM injection.
  * (Top-level navigation can't be restricted by CSP; there is no code that does it.)
  */
 function csp(scriptHashes: string[]): string {
@@ -21,11 +21,12 @@ function csp(scriptHashes: string[]): string {
     "img-src data: blob:",
     "font-src data:",
     "connect-src 'none'",
-    "worker-src blob:",
+    // blob: the page's own inlined workers; 'self': only sw.js (offline copy), see src/security/trustedTypes.ts
+    "worker-src blob: 'self'",
     "frame-src 'none'",
     "object-src 'none'",
     "media-src 'none'",
-    "manifest-src 'none'",
+    "manifest-src 'self'",
     "base-uri 'none'",
     "form-action 'none'",
     "require-trusted-types-for 'script'",

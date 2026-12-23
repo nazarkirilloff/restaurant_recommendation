@@ -77,6 +77,8 @@ left by an earlier version is deleted on startup.
 - **Several people**: one encrypted on-device copy each, with its own passphrase
 - **Doctor report**: what needs attention, what came back into range, previous values
   and changes — print or save as PDF (A4)
+- **Installable, opens offline** when hosted: after the second visit the page works without a
+  connection. The offline worker (`sw.js`) has no network code either
 - **English / Українська** interface, including explanations; dark mode; keyboard
   accessible
 
@@ -84,7 +86,7 @@ left by an earlier version is deleted on startup.
 
 ```bash
 npm install
-npm run build        # → dist/index.html (one self-contained file, ~2.5 MB, mostly the PDF reader) + dist/_headers
+npm run build        # → dist/index.html (one self-contained file, ~2.5 MB, mostly the PDF reader) + dist/_headers, sw.js, manifest.webmanifest
 ```
 
 Open `dist/index.html` in any browser (double-click works, no server needed) and drop in
@@ -110,6 +112,8 @@ Opening `dist/index.html` from disk needs nothing else. If you put it on a web s
     sends a referrer, and hides itself if another site embeds it (frame guard). But HSTS,
     `X-Content-Type-Options` and the other headers are missing, and `*.github.io` is a
     shared origin. Prefer another host.
+- **Upload `sw.js` and `manifest.webmanifest` too** if you want it installable and offline;
+  without them the page works the same online.
 - **Serve over HTTPS only.**
 - **Check the deployment:** `node scripts/check-headers.mjs https://labs.example.org/`
   exits non-zero and lists anything missing.

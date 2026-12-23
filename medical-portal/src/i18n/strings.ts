@@ -327,6 +327,16 @@ const en = {
     disclaimer:
       "Prepared from the patient's own spreadsheet with Lab Results Portal. An educational summary, not a diagnosis; reference ranges are those given in the file.",
   },
+  privacy: {
+    title: "Privacy and limits",
+    points: [
+      ["Your results", "Files are read by your browser, on your device. The page is technically barred from sending data anywhere, so the people behind this site never receive your results."],
+      ["What the website sees", "As on any website, the company hosting it receives your IP address, browser type and the time when the page loads. There are no cookies, analytics or ads."],
+      ["What stays on this device", "Your display settings and a copy of the page itself, so it can open offline. Your results are kept only if you turn on “Remember my last file”, encrypted with your passphrase; the name you give a copy isn't encrypted. Turning it off deletes the copies, and so does clearing this site's data in the browser."],
+      ["Files you download", "The Excel and calendar files aren't encrypted. Keep them somewhere safe."],
+      ["Not medical advice", "The portal compares numbers with the ranges in your file. It doesn't diagnose and can be wrong. Discuss your results with a doctor, and in an emergency call emergency services."],
+    ] as [string, string][],
+  },
   footer: {
     privacy: "Your data stays in your browser. Nothing is uploaded or stored.",
     version: "Lab Results Portal · v0.1",
@@ -652,6 +662,16 @@ const uk: Strings = {
     print: "Друк / зберегти в PDF",
     disclaimer:
       "Складено з власної таблиці пацієнта за допомогою Порталу результатів аналізів. Ознайомчий підсумок, не діагноз; референтні діапазони взято з файлу.",
+  },
+  privacy: {
+    title: "Конфіденційність і обмеження",
+    points: [
+      ["Ваші результати", "Файли читає ваш браузер на вашому пристрої. Сторінці технічно заборонено будь-куди надсилати дані, тож автори сайту ніколи не отримують ваших результатів."],
+      ["Що бачить сайт", "Як і на будь-якому сайті, компанія-хостинг отримує вашу IP-адресу, тип браузера й час завантаження сторінки. Файлів cookie, аналітики та реклами немає."],
+      ["Що зберігається на пристрої", "Налаштування вигляду та копія самої сторінки, щоб вона відкривалася без інтернету. Результати зберігаються, лише якщо ввімкнути «Запам'ятати останній файл», і шифруються вашим паролем; назва копії не шифрується. Вимкнення видаляє копії, як і очищення даних цього сайту в браузері."],
+      ["Завантажені файли", "Файли Excel і календаря не зашифровані. Зберігайте їх у безпечному місці."],
+      ["Це не медична порада", "Портал порівнює числа з нормами у вашому файлі. Він не ставить діагнозів і може помилятися. Обговоріть результати з лікарем, а в невідкладному випадку телефонуйте 103 або 112."],
+    ] as [string, string][],
   },
   footer: {
     privacy: "Дані залишаються у вашому браузері. Нічого не завантажується і не зберігається.",

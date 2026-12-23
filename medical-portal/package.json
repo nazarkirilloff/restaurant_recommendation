@@ -10,6 +10,7 @@
     "typecheck": "tsc -b",
     "test": "vitest run",
     "test:watch": "vitest",
+    "icons": "node scripts/make-icons.mjs",
     "fixture:pdf": "node fixtures/make-pdfs.mjs",
     "fixture": "node fixtures/make-sample.mjs && node fixtures/make-realistic.mjs && node fixtures/make-hostile.mjs",
     "preview": "vite preview",

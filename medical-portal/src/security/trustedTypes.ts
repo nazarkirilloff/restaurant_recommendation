@@ -3,8 +3,8 @@
 //
 // With that CSP, assigning a plain string to a DOM injection sink (innerHTML,
 // script src, new Worker(url)…) throws unless a policy converts it. The only
-// conversion this app needs is the blob: URL of its own inline parse worker,
-// so that is all the default policy allows. It defines no createHTML or
+// conversions this app needs are the blob: URLs of its own inline workers and
+// the fixed name of the offline worker, so that is all the default policy allows. It defines no createHTML or
 // createScript: any attempt to inject HTML or script text is blocked.
 
 interface TrustedTypePolicyFactory {
@@ -17,7 +17,7 @@ if (factory) {
   try {
     factory.createPolicy("default", {
       createScriptURL: (url) => {
-        if (url.startsWith("blob:")) return url;
+        if (url.startsWith("blob:") || url === "sw.js") return url;
         throw new TypeError(`Blocked script URL: ${url.slice(0, 40)}`);
       },
     });
