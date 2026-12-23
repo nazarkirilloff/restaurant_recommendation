@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <!-- Never send a Referer (works even where the host can't set headers). -->
+    <meta name="referrer" content="no-referrer" />
+    <title>Lab Results Portal</title>
+    <link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiBmaWxsPSIjMGY3NjZlIi8+PHBhdGggZD0iTTE0IDM1aDlsNS0xNCA4IDIzIDUtOWg5IiBmaWxsPSJub25lIiBzdHJva2U9IiNmZmYiIHN0cm9rZS13aWR0aD0iNC41IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48L3N2Zz4=" />
+    <link rel="apple-touch-icon" href="data:image/png;base64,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" />
+    <script>
+      // Clickjacking guard for hosts that can't send "frame-ancestors 'none'"
+      // (e.g. GitHub Pages): if another page embeds this one, show nothing.
+      if (window.top !== window.self) {
+        document.documentElement.style.display = "none";
+      }
+      // Apply persisted theme before paint to avoid flash.
+      (function () {
+        try {
+          const stored = localStorage.getItem("theme");
+          const prefersDark =
+            window.matchMedia &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches;
+          if (stored === "dark" || (!stored && prefersDark)) {
+            document.documentElement.classList.add("dark");
+          }
+        } catch (_) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
