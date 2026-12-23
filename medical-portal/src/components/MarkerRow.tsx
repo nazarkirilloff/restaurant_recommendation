@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, Pencil } from "lucide-react";
 import type { Marker, RangeMode } from "../types";
 import { StatusPill } from "./StatusPill";
 import { Sparkline } from "./Sparkline";
@@ -15,6 +15,7 @@ import { trend, type TrendTone } from "../lib/trend";
 interface Props {
   marker: Marker;
   mode: RangeMode;
+  onEdit: (marker: Marker, date: Date) => void;
 }
 
 const TONE_TEXT: Record<string, string> = {
@@ -31,7 +32,7 @@ const TREND_TEXT: Record<TrendTone, string> = {
   neutral: "text-slate-400 dark:text-slate-500",
 };
 
-export function MarkerRow({ marker, mode }: Props) {
+export function MarkerRow({ marker, mode, onEdit }: Props) {
   const [open, setOpen] = useState(false);
   const { lang, t } = useI18n();
   const { range, fellBack, other } = activeRange(marker, mode);
@@ -158,6 +159,7 @@ export function MarkerRow({ marker, mode }: Props) {
                     <th className="py-2 pr-4 text-left font-medium">{t.row.date}</th>
                     <th className="py-2 pr-4 text-right font-medium">{t.row.value}</th>
                     <th className="py-2 text-left font-medium">{t.row.status}</th>
+                    <th className="no-print w-8" />
                   </tr>
                 </thead>
                 <tbody>
@@ -174,6 +176,16 @@ export function MarkerRow({ marker, mode }: Props) {
                         <td className="py-1.5 pr-4 text-right tabnum">{m.raw}</td>
                         <td className="py-1.5">
                           <StatusPill status={s} size="xs" />
+                        </td>
+                        <td className="no-print text-right">
+                          <button
+                            type="button"
+                            onClick={() => onEdit(marker, m.date)}
+                            aria-label={t.editor.edit(formatDateLong(m.date, t.locale))}
+                            className="rounded p-1.5 text-slate-400 hover:bg-slate-200/60 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                          >
+                            <Pencil className="h-3.5 w-3.5" aria-hidden />
+                          </button>
                         </td>
                       </tr>
                     );

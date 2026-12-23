@@ -60,6 +60,9 @@ left by an earlier version is deleted on startup.
 - Trend arrows colored by direction relative to the range; charts with the active range
   band, the other range as dashed lines, hollow dots for detection-limit values (`<9.0`)
 - **Search** by English or Ukrainian name (`/` to focus, Esc to clear)
+- **Enter and correct results** in the portal (or start without a spreadsheet) and
+  **download everything as Excel**. The download has the portal's layout: data, ranges and
+  info sheets are kept; the original file's colours, formulas and comment columns are not
 - **Doctor report**: what needs attention, what came back into range, previous values
   and changes — print or save as PDF (A4)
 - **English / Українська** interface, including explanations; dark mode; keyboard
@@ -69,7 +72,7 @@ left by an earlier version is deleted on startup.
 
 ```bash
 npm install
-npm run build        # → dist/index.html (one self-contained file, ~650 KB) + dist/_headers
+npm run build        # → dist/index.html (one self-contained file, ~800 KB) + dist/_headers
 ```
 
 Open `dist/index.html` in any browser (double-click works, no server needed) and drop in

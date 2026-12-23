@@ -9,9 +9,10 @@ interface Props {
   markers: Marker[];
   mode: RangeMode;
   outOfRangeCount: number;
+  onEdit: (marker: Marker, date: Date) => void;
 }
 
-export function CategorySection({ category, markers, mode, outOfRangeCount }: Props) {
+export function CategorySection({ category, markers, mode, outOfRangeCount, onEdit }: Props) {
   const [open, setOpen] = useState(true);
   const { t } = useI18n();
   return (
@@ -45,7 +46,7 @@ export function CategorySection({ category, markers, mode, outOfRangeCount }: Pr
       {open && (
         <div>
           {markers.map((m) => (
-            <MarkerRow key={`${category}/${m.nameEn}`} marker={m} mode={mode} />
+            <MarkerRow key={`${category}/${m.nameEn}/${m.nameUa}`} marker={m} mode={mode} onEdit={onEdit} />
           ))}
         </div>
       )}

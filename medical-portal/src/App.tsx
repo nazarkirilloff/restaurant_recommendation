@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Disclaimer } from "./components/Disclaimer";
 import { TopBar } from "./components/TopBar";
 import { FileUpload } from "./components/FileUpload";
@@ -14,6 +14,9 @@ import { Report } from "./components/Report";
 import { convertWorkbook, type UnitSystem } from "./lib/units";
 import { useDeviceMemory } from "./hooks/useDeviceMemory";
 import { useI18n } from "./i18n/I18n";
+import { ResultsEditor } from "./components/ResultsEditor";
+import { emptyWorkbook } from "./lib/edit";
+import { downloadFile, exportInBrowser } from "./lib/exportInBrowser";
 import { LanguageToggle } from "./components/LanguageToggle";
 import type { Marker, ParsedWorkbook, RangeMode } from "./types";
 
@@ -74,6 +77,39 @@ export default function App() {
   const [view, setView] = useState<"dashboard" | "report">("dashboard");
   const [theme, toggleTheme] = useTheme();
   const { t } = useI18n();
+  const [editor, setEditor] = useState<{ date?: Date; query?: string } | null>(null);
+  const [unsaved, setUnsaved] = useState(false);
+  const [exportFailed, setExportFailed] = useState(false);
+
+  // Edits live only in this tab until downloaded; ask before losing them.
+  useEffect(() => {
+    if (!unsaved) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [unsaved]);
+
+  const onEdit = useCallback((m: Marker, date: Date) => setEditor({ date, query: m.nameEn }), []);
+
+  const { keep } = memory;
+  const applyEdit = (next: ParsedWorkbook, sheet: string) => {
+    setWorkbook(next);
+    setActiveSheet(sheet);
+    setEditor(null);
+    setUnsaved(true);
+    // The encrypted on-device copy (if the user turned it on) follows the edits.
+    if (memory.remember && memory.unlocked) void exportInBrowser(next).then(keep, () => undefined);
+  };
+  const download = async () => {
+    if (!fileWorkbook) return;
+    setExportFailed(false);
+    try {
+      downloadFile(await exportInBrowser(fileWorkbook));
+      setUnsaved(false);
+    } catch {
+      setExportFailed(true);
+    }
+  };
 
   useEffect(() => {
     if (workbook && !activeSheet && workbook.data[0]) {
@@ -149,6 +185,16 @@ export default function App() {
             </p>
           </div>
           <FileUpload onLoaded={setWorkbook} memory={memory} />
+          <button
+            type="button"
+            onClick={() => {
+              setWorkbook(emptyWorkbook());
+              setEditor({});
+            }}
+            className="text-sm font-medium text-teal-700 hover:underline dark:text-teal-300"
+          >
+            {t.editor.startEmpty}
+          </button>
         </main>
         <Footer remembered={memory.remember && memory.hasSaved} />
       </div>
@@ -167,7 +213,13 @@ export default function App() {
         measurementCount={measurementCount}
         mode={mode}
         onModeChange={setMode}
+        onAdd={() => setEditor({})}
+        onDownload={() => void download()}
+        unsaved={unsaved}
         onReset={() => {
+          if (unsaved && !window.confirm(t.editor.leave)) return;
+          setUnsaved(false);
+          setExportFailed(false);
           setWorkbook(null);
           setActiveSheet(null);
           setFilter(null);
@@ -183,6 +235,11 @@ export default function App() {
 
       <main className="mx-auto max-w-6xl px-4 py-6">
         <div className="space-y-6">
+          {exportFailed && (
+            <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200">
+              {t.editor.downloadFailed}
+            </p>
+          )}
           <ReadmePanel info={workbook.info} />
 
           {workbook.data.length > 1 && (
@@ -247,7 +304,7 @@ export default function App() {
               <div className="space-y-6">
                 {filteredCategories.length === 0 ? (
                   <div className="rounded-xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
-                    {t.app.nothingMatches}
+                    {currentSheet.markers.length === 0 ? t.editor.noMarkers : t.app.nothingMatches}
                   </div>
                 ) : (
                   filteredCategories.map(({ category, markers, outOfRangeCount }) => (
@@ -257,6 +314,7 @@ export default function App() {
                       markers={markers}
                       mode={mode}
                       outOfRangeCount={outOfRangeCount}
+                      onEdit={onEdit}
                     />
                   ))
                 )}
@@ -266,6 +324,16 @@ export default function App() {
         </div>
       </main>
       <Footer remembered={memory.remember && memory.hasSaved} />
+      {editor && fileWorkbook && currentSheet && (
+        <ResultsEditor
+          workbook={fileWorkbook}
+          sheet={currentSheet.name}
+          date={editor.date}
+          query={editor.query}
+          onSave={applyEdit}
+          onClose={() => setEditor(null)}
+        />
+      )}
     </div>
   );
 }

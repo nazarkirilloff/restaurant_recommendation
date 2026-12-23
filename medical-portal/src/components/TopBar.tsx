@@ -1,4 +1,4 @@
-import { FileSpreadsheet, FileText, Moon, RotateCcw, Sun } from "lucide-react";
+import { Download, FileSpreadsheet, FileText, Moon, Plus, RotateCcw, Sun } from "lucide-react";
 import type { RangeMode } from "../types";
 import { ModeToggle } from "./ModeToggle";
 import { LanguageToggle } from "./LanguageToggle";
@@ -15,6 +15,10 @@ interface Props {
   theme: "light" | "dark";
   onThemeToggle: () => void;
   onReport: () => void;
+  onAdd: () => void;
+  onDownload: () => void;
+  /** Edits that exist only in this tab. */
+  unsaved: boolean;
   units: UnitSystem;
   onUnitsChange: (u: UnitSystem) => void;
 }
@@ -28,6 +32,9 @@ export function TopBar({
   theme,
   onThemeToggle,
   onReport,
+  onAdd,
+  onDownload,
+  unsaved,
   units,
   onUnitsChange,
 }: Props) {
@@ -56,6 +63,26 @@ export function TopBar({
 
         <div className="flex items-center gap-1">
           <LanguageToggle />
+          <button
+            type="button"
+            onClick={onAdd}
+            aria-label={t.editor.open}
+            className="inline-flex items-center gap-1.5 rounded-md bg-teal-700 px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-teal-800"
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden />
+            <span className="hidden lg:inline">{t.editor.open}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onDownload}
+            aria-label={t.editor.downloadTitle}
+            title={unsaved ? t.editor.unsaved : t.editor.downloadTitle}
+            className="relative inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden />
+            <span className="hidden lg:inline">{t.editor.download}</span>
+            {unsaved && <span className="absolute right-0.5 top-0.5 h-2 w-2 rounded-full bg-amber-500" aria-hidden />}
+          </button>
           <button
             type="button"
             onClick={onReport}
