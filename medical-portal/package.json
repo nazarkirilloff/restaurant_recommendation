@@ -18,7 +18,7 @@
     "test:e2e": "node e2e/run.mjs"
   },
   "dependencies": {
-    "lucide-react": "^0.469.0",
+    "lucide-react": "^1.94.0",
     "pdfjs-dist": "^6.5.438",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
