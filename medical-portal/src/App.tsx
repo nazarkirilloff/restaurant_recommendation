@@ -1,4 +1,4 @@
-import { ArrowLeftRight, CalendarClock, Flag } from "lucide-react";
+import { ArrowLeftRight, CalendarClock, Flag, UserRound } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Disclaimer } from "./components/Disclaimer";
 import { TopBar } from "./components/TopBar";
@@ -13,11 +13,12 @@ import { matchesQuery, searchByCategory } from "./lib/search";
 import { SearchBox } from "./components/SearchBox";
 import { Report } from "./components/Report";
 import { convertWorkbook, type UnitSystem } from "./lib/units";
+import { forPerson, needsPerson } from "./lib/person";
 import { useDeviceMemory } from "./hooks/useDeviceMemory";
 import { useI18n } from "./i18n/I18n";
 import { ResultsEditor } from "./components/ResultsEditor";
 import { EventsContext } from "./components/TrendChart";
-import { CompareDialog, EventsDialog, RetestDialog } from "./components/ToolDialogs";
+import { CompareDialog, EventsDialog, PersonDialog, RetestDialog } from "./components/ToolDialogs";
 import { PdfImport } from "./components/PdfImport";
 import { emptyWorkbook } from "./lib/edit";
 import { downloadFile, exportInBrowser } from "./lib/exportInBrowser";
@@ -71,7 +72,7 @@ export default function App() {
   const memory = useDeviceMemory();
   // Everything below works on the workbook in the chosen units.
   const workbook = useMemo(
-    () => (fileWorkbook ? convertWorkbook(fileWorkbook, units) : null),
+    () => (fileWorkbook ? convertWorkbook(forPerson(fileWorkbook), units) : null),
     [fileWorkbook, units],
   );
   const [mode, setMode] = useState<RangeMode>("standard");
@@ -82,7 +83,7 @@ export default function App() {
   const [theme, toggleTheme] = useTheme();
   const { t } = useI18n();
   const [editor, setEditor] = useState<{ date?: Date; query?: string } | null>(null);
-  const [tool, setTool] = useState<"events" | "compare" | "retest" | null>(null);
+  const [tool, setTool] = useState<"events" | "compare" | "retest" | "person" | null>(null);
   const [pdf, setPdf] = useState<File | null>(null);
   const [unsaved, setUnsaved] = useState(false);
   const [exportFailed, setExportFailed] = useState(false);
@@ -98,6 +99,14 @@ export default function App() {
   const onEdit = useCallback((m: Marker, date: Date) => setEditor({ date, query: m.nameEn }), []);
 
   const { keep } = memory;
+  // A new file must not silently replace the saved copy of someone else's.
+  const claimSavedCopy = useCallback(() => {
+    if (memory.active?.hasCopy && !window.confirm(t.remember.replace(memory.active.label))) {
+      memory.detach();
+      return false;
+    }
+    return true;
+  }, [memory, t]);
   const applyEdit = (next: ParsedWorkbook, sheet: string) => {
     setWorkbook(next);
     setActiveSheet(sheet);
@@ -191,10 +200,17 @@ export default function App() {
               {t.app.intro}
             </p>
           </div>
-          <FileUpload onLoaded={setWorkbook} memory={memory} onPdf={setPdf} />
+          <FileUpload onLoaded={setWorkbook} memory={memory}
+            claimSavedCopy={claimSavedCopy}
+            onPdf={(file) => {
+              claimSavedCopy();
+              setPdf(file);
+            }}
+          />
           <button
             type="button"
             onClick={() => {
+              claimSavedCopy();
               setWorkbook(emptyWorkbook());
               setEditor({});
             }}
@@ -249,6 +265,14 @@ export default function App() {
               {t.editor.downloadFailed}
             </p>
           )}
+          {fileWorkbook && needsPerson(fileWorkbook) && (
+            <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
+              <p className="min-w-60 flex-1">{t.person.needed}</p>
+              <button type="button" onClick={() => setTool("person")} className="rounded-md border border-amber-700 px-3 py-1.5 font-medium hover:bg-amber-100 dark:border-amber-400 dark:hover:bg-amber-900/40">
+                {t.person.open}
+              </button>
+            </div>
+          )}
           <ReadmePanel info={workbook.info} />
 
           {workbook.data.length > 1 && (
@@ -274,8 +298,8 @@ export default function App() {
                 : {})}
             >
               <div className="no-print flex flex-wrap gap-2">
-                {(["compare", "events", "retest"] as const).map((k) => {
-                  const Icon = { compare: ArrowLeftRight, events: Flag, retest: CalendarClock }[k];
+                {(["compare", "events", "retest", "person"] as const).map((k) => {
+                  const Icon = { compare: ArrowLeftRight, events: Flag, retest: CalendarClock, person: UserRound }[k];
                   return (
                     <button
                       key={k}
@@ -284,7 +308,7 @@ export default function App() {
                       className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
                     >
                       <Icon className="h-3.5 w-3.5" aria-hidden />
-                      {t.tools[k]}
+                      {k === "person" ? t.person.open : t.tools[k]}
                     </button>
                   );
                 })}
@@ -367,6 +391,16 @@ export default function App() {
         <EventsDialog
           events={fileWorkbook.events}
           onChange={(events) => applyEdit({ ...fileWorkbook, events }, currentSheet.name)}
+          onClose={() => setTool(null)}
+        />
+      )}
+      {tool === "person" && fileWorkbook && currentSheet && (
+        <PersonDialog
+          person={fileWorkbook.person}
+          onSave={(person) => {
+            applyEdit({ ...fileWorkbook, person }, currentSheet.name);
+            setTool(null);
+          }}
           onClose={() => setTool(null)}
         />
       )}

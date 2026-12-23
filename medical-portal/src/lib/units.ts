@@ -104,6 +104,8 @@ function convertRange(r: ReferenceRange, c: Conversion): ReferenceRange {
     case "gt":
     case "gte":
       return { ...r, low: r.low * c.factor, unit: c.to, raw: `${r.kind === "gt" ? ">" : "≥"}${d(r.low)} ${c.to}${note}` };
+    case "none":
+      return { ...r, unit: c.to };
     default:
       return r;
   }

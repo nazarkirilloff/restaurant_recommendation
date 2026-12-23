@@ -12,7 +12,6 @@ import { isSealed, type SealedFile } from "./vault";
 
 const DB_NAME = "medical-portal";
 const STORE = "files";
-const KEY = "last";
 const PREF_KEY = "medical-portal:remember";
 
 function open(): Promise<IDBDatabase> {
@@ -50,9 +49,20 @@ export async function storageAvailable(): Promise<boolean> {
   }
 }
 
-export async function saveSealed(sealed: SealedFile): Promise<boolean> {
+/** One person's saved copy. The label is the only part stored readable. */
+export interface SavedSlot {
+  id: string;
+  label: string;
+}
+
+const labelKey = (id: string) => `label:${id}`;
+
+export async function saveSealed(id: string, sealed: SealedFile, label: string): Promise<boolean> {
   try {
-    await run("readwrite", (s) => s.put(sealed, KEY));
+    await run("readwrite", (s) => {
+      s.put(label, labelKey(id));
+      return s.put(sealed, id);
+    });
     return true;
   } catch {
     return false;
@@ -60,28 +70,52 @@ export async function saveSealed(sealed: SealedFile): Promise<boolean> {
 }
 
 /**
- * The stored sealed record, if any. A record that isn't a valid sealed file
- * (plaintext from an older version, or junk written by another page) is
- * deleted and reported as absent.
+ * All saved copies. A record that isn't a valid sealed file (plaintext from an
+ * older version, or junk written by another page) is deleted on sight.
  */
-export async function loadSealed(): Promise<SealedFile | null> {
+export async function listSaved(): Promise<SavedSlot[]> {
   try {
-    const v = await run<unknown>("readonly", (s) => s.get(KEY));
-    if (v === undefined) return null;
-    if (isSealed(v)) return v;
-    await forgetFile();
-    return null;
+    const keys = await run("readonly", (s) => s.getAllKeys());
+    const slots: SavedSlot[] = [];
+    for (const key of keys) {
+      if (typeof key === "string" && key.startsWith("label:")) continue;
+      const v = await run<unknown>("readonly", (s) => s.get(key));
+      if (typeof key !== "string" || !isSealed(v)) {
+        await run("readwrite", (s) => s.delete(key));
+        continue;
+      }
+      const label = await run<unknown>("readonly", (s) => s.get(labelKey(key)));
+      slots.push({ id: key, label: typeof label === "string" ? label.slice(0, 40) : "" });
+    }
+    return slots;
+  } catch {
+    return [];
+  }
+}
+
+export async function loadSealed(id: string): Promise<SealedFile | null> {
+  try {
+    const v = await run<unknown>("readonly", (s) => s.get(id));
+    return isSealed(v) ? v : null;
   } catch {
     return null;
   }
 }
 
-export async function forgetFile(): Promise<void> {
+export async function forgetSaved(id: string): Promise<void> {
   try {
-    await run("readwrite", (s) => s.delete(KEY));
+    await run("readwrite", (s) => {
+      s.delete(labelKey(id));
+      return s.delete(id);
+    });
   } catch {
     /* nothing stored, or storage blocked */
   }
+}
+
+/** An id for a new copy; "last" is the one earlier versions used. */
+export function newSlotId(taken: SavedSlot[]): string {
+  return taken.some((s) => s.id === "last") ? `p-${crypto.randomUUID()}` : "last";
 }
 
 /** The user's opt-in choice (default: off). */

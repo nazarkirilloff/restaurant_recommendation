@@ -1,6 +1,7 @@
 import * as XLSX from "xlsx";
-import type { DataSheet, HealthEvent, InfoSheet, Marker, Measurement, ParseResult } from "../types";
+import type { DataSheet, HealthEvent, InfoSheet, Person, Marker, Measurement, ParseResult } from "../types";
 import { localDate, parseDateText } from "./format";
+import { alternatives } from "./person";
 import { parseValue } from "./parseValue";
 import { isNumericRange, parseReferenceRange } from "./parseReferenceRange";
 
@@ -132,8 +133,16 @@ function readDataSheet(
     const nameEn = text(r, "nameEn");
     if (!nameEn) continue;
 
-    const standard = parseReferenceRange(text(r, "standard"));
-    const biohacker = parseReferenceRange(text(r, "biohacker"));
+    // A cell may list ranges for several groups; the first stands until the
+    // portal knows who the results belong to (lib/person.ts).
+    const standardText = alternatives(text(r, "standard"));
+    const biohackerText = alternatives(text(r, "biohacker"));
+    const standard = parseReferenceRange(standardText[0]);
+    const biohacker = parseReferenceRange(biohackerText[0]);
+    const source = {
+      ...(standardText.length > 1 && { standard: text(r, "standard") }),
+      ...(biohackerText.length > 1 && { biohacker: text(r, "biohacker") }),
+    };
     // Biohacker targets are often written without a unit (">90 (higher = better)").
     if (isNumericRange(biohacker) && isNumericRange(standard)) {
       const b = biohacker as { unit?: string };
@@ -172,6 +181,7 @@ function readDataSheet(
       standard,
       biohacker,
       measurements,
+      ...(Object.keys(source).length > 0 && { source }),
     });
   }
 
@@ -191,16 +201,35 @@ function readEvents(name: string, ws: XLSX.WorkSheet, range: XLSX.Range): Health
   return out.length ? out.sort((a, b) => +a.date - +b.date) : null;
 }
 
+/** The portal's own "Profile" sheet: "Sex" and "Birth year". */
+function readPerson(name: string, ws: XLSX.WorkSheet, range: XLSX.Range): Person | null {
+  if (!/^profile$/i.test(name.trim())) return null;
+  const p: Person = {};
+  for (let r = range.s.r; r <= range.e.r; r++) {
+    const key = cellText(cellAt(ws, r, range.s.c));
+    const value = cellText(cellAt(ws, r, range.s.c + 1));
+    if (/^sex$/i.test(key) && /^(male|female)$/i.test(value)) p.sex = value.toLowerCase() as Person["sex"];
+    if (/^birth year$/i.test(key) && /^(19|20)\d\d$/.test(value)) p.birthYear = Number(value);
+  }
+  return p.sex || p.birthYear ? p : null;
+}
+
 /** Turns a SheetJS workbook into result sheets (wide layout) and info sheets. */
 export function parseWorkbook(wb: XLSX.WorkBook, fileName: string): ParseResult {
   const data: DataSheet[] = [];
   const info: InfoSheet[] = [];
   let events: HealthEvent[] = [];
+  let person: Person = {};
 
   for (const name of wb.SheetNames) {
     const ws = wb.Sheets[name];
     if (!ws || !ws["!ref"]) continue;
     const range = XLSX.utils.decode_range(ws["!ref"]);
+    const who = readPerson(name, ws, range);
+    if (who) {
+      person = who;
+      continue;
+    }
     const found = readEvents(name, ws, range);
     if (found) {
       events = found;
@@ -226,5 +255,5 @@ export function parseWorkbook(wb: XLSX.WorkBook, fileName: string): ParseResult 
     };
   }
 
-  return { ok: true, workbook: { fileName, data, info, events } };
+  return { ok: true, workbook: { fileName, data, info, events, person } };
 }

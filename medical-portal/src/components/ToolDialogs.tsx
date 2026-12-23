@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Trash2, X } from "lucide-react";
-import type { DataSheet, HealthEvent, Marker, ParsedWorkbook, RangeMode } from "../types";
+import type { DataSheet, HealthEvent, Marker, ParsedWorkbook, Person, RangeMode } from "../types";
 import { compareDates } from "../lib/compare";
 import { isoDay } from "../lib/dates";
 import { downloadFile } from "../lib/exportInBrowser";
@@ -92,6 +92,35 @@ export function EventsDialog({ events, onChange, onClose }: { events: HealthEven
           ))}
         </ul>
       )}
+    </Dialog>
+  );
+}
+
+export function PersonDialog({ person, onSave, onClose }: { person: Person; onSave: (p: Person) => void; onClose: () => void }) {
+  const { t } = useI18n();
+  const [sex, setSex] = useState<string>(person.sex ?? "");
+  const [year, setYear] = useState(person.birthYear ? String(person.birthYear) : "");
+  const save = (e: FormEvent) => {
+    e.preventDefault();
+    onSave({ ...(sex && { sex: sex as Person["sex"] }), ...(year && { birthYear: Number(year) }) });
+  };
+  return (
+    <Dialog title={t.person.title} help={t.person.help} onClose={onClose}>
+      <form onSubmit={save} className="flex flex-wrap items-end gap-3">
+        <label className={label}>
+          {t.person.sex}
+          <select value={sex} onChange={(e) => setSex(e.target.value)} className={field}>
+            <option value="">{t.person.unset}</option>
+            <option value="male">{t.person.male}</option>
+            <option value="female">{t.person.female}</option>
+          </select>
+        </label>
+        <label className={label}>
+          {t.person.birthYear}
+          <input type="number" min={1900} max={new Date().getFullYear()} value={year} onChange={(e) => setYear(e.target.value)} className={`${field} w-28`} />
+        </label>
+        <button type="submit" className={primary}>{t.editor.save}</button>
+      </form>
     </Dialog>
   );
 }

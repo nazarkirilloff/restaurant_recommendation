@@ -8,6 +8,7 @@ import { parseDateText } from "../lib/format";
 import { applyImport, newMarkerFor, type ImportRow } from "../lib/importRows";
 import { matchRows, rangeDiffers, valueFor } from "../lib/matchMarker";
 import { formatRange, rangeUnit } from "../lib/parseReferenceRange";
+import { forPerson } from "../lib/person";
 import { parseValue } from "../lib/parseValue";
 import { readPdf, type PdfError } from "../lib/readPdf";
 import { useI18n } from "../i18n/I18n";
@@ -28,6 +29,8 @@ export function PdfImport({ file, workbook: given, onSave, onClose }: Props) {
   const { t, lang } = useI18n();
   const dialog = useRef<HTMLDialogElement>(null);
   const [workbook] = useState(given);
+  // Same order as `workbook`, with the ranges that hold for this person.
+  const [judged] = useState(() => forPerson(given));
   const [rows, setRows] = useState<ImportRow[] | null>(null);
   const [error, setError] = useState<PdfError | null>(null);
   const [day, setDay] = useState("");
@@ -125,7 +128,7 @@ export function PdfImport({ file, workbook: given, onSave, onClose }: Props) {
               const { row } = r.match;
               const marker = markerAt(r);
               const fresh = newMarkerFor(r.match, workbook);
-              const range = (marker ?? toMarker(fresh, r.match.sheet)).standard;
+              const range = marker ? judged.data.find((s) => s.name === r.target!.sheet)!.markers[r.target!.marker].standard : toMarker(fresh, r.match.sheet).standard;
               const unit = marker ? rangeUnit(marker.standard) ?? rangeUnit(marker.biohacker) : row.unit;
               const value = parseValue(r.value);
               const existing = marker ? resultOn(marker, date) : "";

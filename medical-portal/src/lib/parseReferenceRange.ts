@@ -111,6 +111,7 @@ export function rangeUnit(range: ReferenceRange): string | undefined {
     case "lte":
     case "gt":
     case "gte":
+    case "none":
       return range.unit;
     default:
       return undefined;

@@ -11,11 +11,13 @@ interface Props {
   memory: DeviceMemory;
   /** A lab report PDF starts a new workbook through the review screen. */
   onPdf: (file: File) => void;
+  /** Asks before a new file replaces a saved copy; false → don't save it. */
+  claimSavedCopy: () => boolean;
 }
 
 type ErrorState = Extract<ParseResult, { ok: false }>;
 
-export function FileUpload({ onLoaded, memory, onPdf }: Props) {
+export function FileUpload({ onLoaded, memory, onPdf, claimSavedCopy }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<ErrorState | null>(null);
   const [busy, setBusy] = useState(false);
@@ -25,7 +27,7 @@ export function FileUpload({ onLoaded, memory, onPdf }: Props) {
   const shown = error ? t.errors[error.code](error.ext) : null;
 
   const handleFile = useCallback(
-    async (file: File) => {
+    async (file: File, saved = false) => {
       if (/\.pdf$/i.test(file.name)) {
         onPdf(file);
         return;
@@ -35,13 +37,14 @@ export function FileUpload({ onLoaded, memory, onPdf }: Props) {
       const result = await parseInBrowser(file);
       setBusy(false);
       if (result.ok) {
-        await keep(file);
+        // The saved copy itself needs no saving again.
+        if (!saved && claimSavedCopy()) await keep(file);
         onLoaded(result.workbook);
       } else {
         setError(result);
       }
     },
-    [onLoaded, keep, onPdf],
+    [onLoaded, keep, onPdf, claimSavedCopy],
   );
 
   return (
@@ -102,7 +105,7 @@ export function FileUpload({ onLoaded, memory, onPdf }: Props) {
         />
       </label>
 
-      <RememberPanel memory={memory} onOpen={(f) => void handleFile(f)} busy={busy} />
+      <RememberPanel memory={memory} onOpen={(f) => void handleFile(f, true)} busy={busy} />
 
       {error && shown && (
         <div

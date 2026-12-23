@@ -103,6 +103,9 @@ export function MarkerRow({ marker, mode, onEdit }: Props) {
             <span className="tabnum text-xs text-slate-500 dark:text-slate-400">
               {formatRange(range)}
             </span>
+            {range.kind === "none" && range.otherGroup && (
+              <span className="text-[11px] text-amber-700 dark:text-amber-400">≠ {range.otherGroup}</span>
+            )}
             {fellBack && isNumericRange(range) && (
               <span className="text-[11px] text-slate-400 dark:text-slate-500">
                 {t.row.noBiohackerTarget}
@@ -145,6 +148,9 @@ export function MarkerRow({ marker, mode, onEdit }: Props) {
             </div>
           </div>
 
+          {marker.standard.kind === "none" && marker.standard.otherGroup && (
+            <p className="mb-4 text-sm text-amber-800 dark:text-amber-300">{t.person.otherGroup(marker.standard.otherGroup)}</p>
+          )}
           <TrendChart marker={marker} active={range} secondary={other} unit={unit} />
 
           <div className="mt-4">

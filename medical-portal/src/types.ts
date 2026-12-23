@@ -36,6 +36,10 @@ export type ReferenceRange =
     }
   | {
       kind: "none";
+      /** The file's range is for someone else, e.g. "men"; see lib/person.ts. */
+      otherGroup?: string;
+      /** Known even though no range applies. */
+      unit?: string;
       /** e.g. "past infection — immunity" from "N/A (past infection — immunity)". */
       note?: string;
       raw: string;
@@ -70,6 +74,8 @@ export interface Marker {
   standard: ReferenceRange;
   biohacker: ReferenceRange;
   measurements: Measurement[];
+  /** Full cell text where a cell lists ranges for several groups. */
+  source?: { standard?: string; biohacker?: string };
 }
 
 export interface DataSheet {
@@ -84,6 +90,12 @@ export interface InfoSheet {
   lines: string[];
 }
 
+/** Who the results belong to, as far as reference ranges need it. */
+export interface Person {
+  sex?: "male" | "female";
+  birthYear?: number;
+}
+
 /** Something that may explain a change: a medicine started, an illness, a diet. */
 export interface HealthEvent {
   date: Date;
@@ -96,6 +108,8 @@ export interface ParsedWorkbook {
   info: InfoSheet[];
   /** From the "Events" sheet, oldest first. */
   events: HealthEvent[];
+  /** From the "Profile" sheet. */
+  person: Person;
 }
 
 export type ParseErrorCode =

@@ -1,4 +1,5 @@
 import type { DataSheet, Marker, Measurement, ParsedWorkbook } from "../types";
+import { alternatives } from "./person";
 import { parseReferenceRange } from "./parseReferenceRange";
 import { parseValue } from "./parseValue";
 
@@ -59,8 +60,14 @@ export function setResults(wb: ParsedWorkbook, sheet: string, date: Date, entrie
 
 export function toMarker(m: NewMarker, sheet: string): Marker {
   const clean = (x: string) => x.replace(/\s+/g, " ").trim();
-  const standard = parseReferenceRange(clean(m.standard));
-  const biohacker = parseReferenceRange(clean(m.biohacker));
+  const standardText = alternatives(clean(m.standard));
+  const biohackerText = alternatives(clean(m.biohacker));
+  const standard = parseReferenceRange(standardText[0]);
+  const biohacker = parseReferenceRange(biohackerText[0]);
+  const source = {
+    ...(standardText.length > 1 && { standard: clean(m.standard) }),
+    ...(biohackerText.length > 1 && { biohacker: clean(m.biohacker) }),
+  };
   if ("unit" in standard && standard.unit && "unit" in biohacker && !biohacker.unit) biohacker.unit = standard.unit;
   return {
     nameEn: clean(m.nameEn) || clean(m.nameUa),
@@ -69,6 +76,7 @@ export function toMarker(m: NewMarker, sheet: string): Marker {
     standard,
     biohacker,
     measurements: [],
+    ...(Object.keys(source).length > 0 && { source }),
   };
 }
 
@@ -85,5 +93,5 @@ export function resultOn(marker: Marker, date: Date | null): string {
 
 /** A blank workbook for people who start without a spreadsheet. */
 export function emptyWorkbook(): ParsedWorkbook {
-  return { fileName: "lab_results.xlsx", data: ["Blood", "Urine"].map((n) => rebuild(n, [])), info: [], events: [] };
+  return { fileName: "lab_results.xlsx", data: ["Blood", "Urine"].map((n) => rebuild(n, [])), info: [], events: [], person: {} };
 }

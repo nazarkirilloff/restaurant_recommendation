@@ -89,6 +89,7 @@ describe("convertWorkbook", () => {
       fileName: "x",
       info: [],
       events: [],
+      person: {},
       data: [
         {
           name: "Blood",

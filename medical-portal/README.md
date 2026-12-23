@@ -71,6 +71,10 @@ left by an earlier version is deleted on startup.
 - **Events** (a medicine, an illness, a diet) drawn on every chart and kept in an "Events" sheet
 - **Compare two dates**, and **what to retest**: markers not tested for a period you choose,
   with a calendar reminder that names no markers unless you ask it to
+- **Ranges by sex and age**: a range written "(men)" isn't applied to a woman. A cell may list
+  several: `135–175 g/L (men); 120–155 g/L (women 18–50)`. The portal has no ranges of its
+  own; if the file has none for the person, there is no verdict
+- **Several people**: one encrypted on-device copy each, with its own passphrase
 - **Doctor report**: what needs attention, what came back into range, previous values
   and changes — print or save as PDF (A4)
 - **English / Українська** interface, including explanations; dark mode; keyboard

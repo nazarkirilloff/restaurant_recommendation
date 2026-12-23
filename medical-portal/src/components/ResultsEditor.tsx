@@ -6,6 +6,7 @@ import { isoDay } from "../lib/dates";
 import { flagStatus } from "../lib/flagStatus";
 import { formatDateLong, parseDateText } from "../lib/format";
 import { formatRange, rangeUnit } from "../lib/parseReferenceRange";
+import { forPerson } from "../lib/person";
 import { parseValue } from "../lib/parseValue";
 import { matchesQuery } from "../lib/search";
 import { useI18n } from "../i18n/I18n";
@@ -43,6 +44,8 @@ export function ResultsEditor({ workbook, sheet: initialSheet, date: initialDate
   useEffect(() => dialog.current?.showModal(), []);
 
   const current = draft.data.find((s) => s.name === sheet) ?? draft.data[0];
+  // Same order as `draft`, with the ranges that hold for this person.
+  const judged = useMemo(() => forPerson(draft), [draft]).data.find((s) => s.name === current.name)!;
   const parsedDate = parseDateText(day);
   const today = isoDay(new Date());
   const date = parsedDate && day <= today && parsedDate.getFullYear() >= 1900 ? parsedDate : null;
@@ -160,12 +163,12 @@ export function ResultsEditor({ workbook, sheet: initialSheet, date: initialDate
                   <label htmlFor={`result-${i}`} className="min-w-40 flex-1">
                     <span className="block text-sm font-medium">{first}</span>
                     <span className="block text-xs text-slate-500 dark:text-slate-400">
-                      {second && `${second} · `}{formatRange(m.standard)}
+                      {second && `${second} · `}{formatRange(judged.markers[i].standard)}
                       {latest && ` · ${t.editor.previous(latest.raw, formatDateLong(latest.date, t.locale))}`}
                     </span>
                   </label>
                   <span className="w-28 text-right">
-                    {value.kind !== "empty" && <StatusPill status={flagStatus(value, m.standard)} size="xs" />}
+                    {value.kind !== "empty" && <StatusPill status={flagStatus(value, judged.markers[i].standard)} size="xs" />}
                   </span>
                   <input
                     id={`result-${i}`}
