@@ -1,7 +1,7 @@
-# Lab Results Portal
+# Labline
 
-> Working title. The name shown to people is a test one, set in `src/brand.json`
-> (page title, header, reports, calendar files and the installed app all read it).
+> The name is set in one place, `src/brand.json` (page title, header, reports,
+> calendar files and the installed app all read it).
 
 A one-page dashboard for blood, urine and stool test results. Upload a spreadsheet and see
 what is in range, what is off, and how each marker trends over time — against standard

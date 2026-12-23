@@ -61,13 +61,14 @@ export function useDeviceMemory(): DeviceMemory {
     let cancelled = false;
     (async () => {
       const ok = await storageAvailable();
-      if (cancelled) return;
-      setAvailable(ok);
+      if (!ok) return;
       // listSaved also deletes any plaintext copy left by an earlier version.
-      if (ok) {
-        const s = await listSaved();
-        if (!cancelled) setSaved(s);
-      }
+      const s = await listSaved();
+      if (cancelled) return;
+      // Together: with the panel shown before the list is known, "choose a passphrase"
+      // would flash up although a copy exists, and lose what was typed into it.
+      setSaved(s);
+      setAvailable(true);
     })();
     return () => {
       cancelled = true;
