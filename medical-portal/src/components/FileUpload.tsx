@@ -9,11 +9,13 @@ import { useI18n } from "../i18n/I18n";
 interface Props {
   onLoaded: (workbook: ParsedWorkbook) => void;
   memory: DeviceMemory;
+  /** A lab report PDF starts a new workbook through the review screen. */
+  onPdf: (file: File) => void;
 }
 
 type ErrorState = Extract<ParseResult, { ok: false }>;
 
-export function FileUpload({ onLoaded, memory }: Props) {
+export function FileUpload({ onLoaded, memory, onPdf }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<ErrorState | null>(null);
   const [busy, setBusy] = useState(false);
@@ -24,6 +26,10 @@ export function FileUpload({ onLoaded, memory }: Props) {
 
   const handleFile = useCallback(
     async (file: File) => {
+      if (/\.pdf$/i.test(file.name)) {
+        onPdf(file);
+        return;
+      }
       setBusy(true);
       setError(null);
       const result = await parseInBrowser(file);
@@ -35,7 +41,7 @@ export function FileUpload({ onLoaded, memory }: Props) {
         setError(result);
       }
     },
-    [onLoaded, keep],
+    [onLoaded, keep, onPdf],
   );
 
   return (
@@ -86,7 +92,7 @@ export function FileUpload({ onLoaded, memory }: Props) {
           ref={inputRef}
           id="file-input"
           type="file"
-          accept=".xlsx,.xls,.xlsm,.csv,.numbers"
+          accept=".xlsx,.xls,.xlsm,.csv,.numbers,.pdf"
           className="sr-only"
           onChange={(e) => {
             const file = e.target.files?.[0];

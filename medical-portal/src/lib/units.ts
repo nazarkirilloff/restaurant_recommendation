@@ -132,3 +132,10 @@ export function convertWorkbook(wb: ParsedWorkbook, system: UnitSystem): ParsedW
     data: wb.data.map((s) => ({ ...s, markers: s.markers.map((m) => convertMarker(m, system)) })),
   };
 }
+
+/** The SI ↔ conventional pair known for a marker name, e.g. mmol/L ↔ mg/dL for LDL. */
+export function molarFactor(nameEn: string): { from: string; to: string; factor: number } | null {
+  const c = CONVERSIONS[markerKey(nameEn)];
+  // "mg/dL BUN" counts only the nitrogen of urea; labs' "mg/dL" may mean either.
+  return c && !/BUN/.test(c.to) ? c : null;
+}

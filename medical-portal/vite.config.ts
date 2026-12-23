@@ -55,6 +55,41 @@ export function securityHeaders(policy: string): Record<string, string> {
   };
 }
 
+/**
+ * pdf.js can load PDFs, fonts and its own worker from URLs. The portal only
+ * ever gives it bytes, so every network name in its files is renamed to one
+ * that doesn't exist: that code can't run, and check-dist can keep insisting
+ * that no network API appears anywhere in the page or its workers. ("fetch" is
+ * also pdf.js's name for looking up objects inside the PDF; renaming it
+ * everywhere keeps those calls consistent.)
+ */
+function withoutNetworkCode(): Plugin {
+  return {
+    name: "without-network-code",
+    enforce: "pre",
+    transform(code, id) {
+      if (!/pdfjs-dist\/build\/pdf(\.worker)?\.min\.mjs/.test(id)) return;
+      if (id.includes("pdf.worker")) {
+        // In a worker, pdf.js attaches itself to the worker's own message channel,
+        // which is ours (src/workers/pdf.worker.ts). Keep it off.
+        const start = "&&this.initializeFromPort(self)";
+        if (!code.includes(start)) throw new Error("pdf.js changed: its worker self-start was not found");
+        code = code.replace(start, "&&0");
+      }
+      return {
+        code: code.replace(/\bfetch\b/g, "pdfLookup").replace(/\bXMLHttpRequest\b/g, "NoNetwork").replace(/\bnew Worker\(/g, "new NoNetwork("),
+        map: null,
+      };
+    },
+  };
+}
+
+/** Licence notices of bundled libraries, kept in the file people receive. */
+const NOTICES =
+  "<!-- Bundled software: React (MIT, Meta Platforms); Lucide icons (ISC); SheetJS CE (Apache-2.0, SheetJS LLC); " +
+  "pdf.js (Apache-2.0, Copyright Mozilla Foundation; modified: network code removed). " +
+  "Apache-2.0: https://www.apache.org/licenses/LICENSE-2.0 -->";
+
 /** After the single-file plugin has inlined everything, hash every inline script and add the CSP. */
 function contentSecurityPolicy(): Plugin {
   let outDir = "dist";
@@ -92,7 +127,7 @@ function contentSecurityPolicy(): Plugin {
       const meta = `<meta http-equiv="Content-Security-Policy" content="${csp(hashes)}" />`;
       const charset = /<meta charset="UTF-8"\s*\/?>/i;
       if (!charset.test(html)) throw new Error("CSP: <meta charset> not found");
-      writeFileSync(file, html.replace(charset, (m) => `${m}${meta}`));
+      writeFileSync(file, html.replace(charset, (m) => `${m}${meta}${NOTICES}`));
       const headers = Object.entries(securityHeaders(csp(hashes)))
         .map(([k, v]) => `  ${k}: ${v}`)
         .join("\n");
@@ -102,7 +137,8 @@ function contentSecurityPolicy(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), viteSingleFile(), contentSecurityPolicy()],
+  plugins: [withoutNetworkCode(), react(), viteSingleFile(), contentSecurityPolicy()],
+  worker: { plugins: () => [withoutNetworkCode()] },
   server: {
     port: 5173,
     // Localhost only: never expose the dev server (and the project folder) to the network.

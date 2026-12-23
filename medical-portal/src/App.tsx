@@ -15,6 +15,7 @@ import { convertWorkbook, type UnitSystem } from "./lib/units";
 import { useDeviceMemory } from "./hooks/useDeviceMemory";
 import { useI18n } from "./i18n/I18n";
 import { ResultsEditor } from "./components/ResultsEditor";
+import { PdfImport } from "./components/PdfImport";
 import { emptyWorkbook } from "./lib/edit";
 import { downloadFile, exportInBrowser } from "./lib/exportInBrowser";
 import { LanguageToggle } from "./components/LanguageToggle";
@@ -78,6 +79,7 @@ export default function App() {
   const [theme, toggleTheme] = useTheme();
   const { t } = useI18n();
   const [editor, setEditor] = useState<{ date?: Date; query?: string } | null>(null);
+  const [pdf, setPdf] = useState<File | null>(null);
   const [unsaved, setUnsaved] = useState(false);
   const [exportFailed, setExportFailed] = useState(false);
 
@@ -96,6 +98,7 @@ export default function App() {
     setWorkbook(next);
     setActiveSheet(sheet);
     setEditor(null);
+    setPdf(null);
     setUnsaved(true);
     // The encrypted on-device copy (if the user turned it on) follows the edits.
     if (memory.remember && memory.unlocked) void exportInBrowser(next).then(keep, () => undefined);
@@ -184,7 +187,7 @@ export default function App() {
               {t.app.intro}
             </p>
           </div>
-          <FileUpload onLoaded={setWorkbook} memory={memory} />
+          <FileUpload onLoaded={setWorkbook} memory={memory} onPdf={setPdf} />
           <button
             type="button"
             onClick={() => {
@@ -197,6 +200,7 @@ export default function App() {
           </button>
         </main>
         <Footer remembered={memory.remember && memory.hasSaved} />
+        {pdf && <PdfImport file={pdf} workbook={emptyWorkbook()} onSave={applyEdit} onClose={() => setPdf(null)} />}
       </div>
     );
   }
@@ -332,8 +336,13 @@ export default function App() {
           query={editor.query}
           onSave={applyEdit}
           onClose={() => setEditor(null)}
+          onPdf={(file) => {
+            setEditor(null);
+            setPdf(file);
+          }}
         />
       )}
+      {pdf && fileWorkbook && <PdfImport file={pdf} workbook={fileWorkbook} onSave={applyEdit} onClose={() => setPdf(null)} />}
     </div>
   );
 }

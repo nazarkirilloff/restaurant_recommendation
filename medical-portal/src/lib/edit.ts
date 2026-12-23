@@ -72,8 +72,9 @@ export function toMarker(m: NewMarker, sheet: string): Marker {
   };
 }
 
-/** Appends a marker; its index is the sheet's previous marker count. */
+/** Appends a marker (creating the sheet if needed); its index is the previous marker count. */
 export function addMarker(wb: ParsedWorkbook, sheet: string, marker: NewMarker): ParsedWorkbook {
+  if (!wb.data.some((s) => s.name === sheet)) wb = { ...wb, data: [...wb.data, rebuild(sheet, [])] };
   return replaceSheet(wb, sheet, (s) => rebuild(s.name, [...s.markers, toMarker(marker, s.name)]));
 }
 

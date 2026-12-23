@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { Plus, X } from "lucide-react";
+import { FileText, Plus, X } from "lucide-react";
 import type { ParsedWorkbook } from "../types";
 import { addMarker, resultOn, setResults, toMarker, type NewMarker } from "../lib/edit";
 import { isoDay } from "../lib/dates";
@@ -20,6 +20,7 @@ interface Props {
   query?: string;
   onSave: (wb: ParsedWorkbook, sheet: string) => void;
   onClose: () => void;
+  onPdf: (file: File) => void;
 }
 
 const field =
@@ -28,7 +29,7 @@ const label = "flex flex-col gap-1 text-xs font-medium text-slate-600 dark:text-
 const BLANK: NewMarker = { nameEn: "", nameUa: "", category: "", standard: "", biohacker: "" };
 
 /** Add or correct the results of one day, and add markers the file doesn't have. */
-export function ResultsEditor({ workbook, sheet: initialSheet, date: initialDate, query: initialQuery, onSave, onClose }: Props) {
+export function ResultsEditor({ workbook, sheet: initialSheet, date: initialDate, query: initialQuery, onSave, onClose, onPdf }: Props) {
   const { t, lang } = useI18n();
   const dialog = useRef<HTMLDialogElement>(null);
   const [draft, setDraft] = useState(workbook);
@@ -124,6 +125,22 @@ export function ResultsEditor({ workbook, sheet: initialSheet, date: initialDate
               {t.search.label}
               <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} className={field} />
             </label>
+            {!initialDate && (
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-teal-700 px-3 py-1.5 text-sm font-medium text-teal-700 focus-within:ring-2 focus-within:ring-teal-500 hover:bg-teal-50 dark:border-teal-400 dark:text-teal-300 dark:hover:bg-teal-950/40">
+                <FileText className="h-4 w-4" aria-hidden />
+                {t.pdf.import}
+                <input
+                  type="file"
+                  accept=".pdf"
+                  className="sr-only"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    if (file && (!dirty || window.confirm(t.editor.discard))) onPdf(file);
+                  }}
+                />
+              </label>
+            )}
           </div>
         </header>
 

@@ -37,7 +37,8 @@ left by an earlier version is deleted on startup.
 - CI installs with `npm ci --ignore-scripts` (no dependency runs code at install time),
   fails on any high or critical `npm audit` finding, and verifies every registry package's
   signature (`npm audit signatures`).
-- Few dependencies: React, lucide icons and the vendored SheetJS. Charts are hand-written
+- Few dependencies: React, lucide icons, the vendored SheetJS and pdf.js (its network code
+  is removed at build time). Charts are hand-written
   SVG (`src/components/TrendChart.tsx`, `Sparkline.tsx`, geometry in `src/lib/chartGeometry.ts`).
 - GitHub Actions are pinned to commit SHAs; the job token is read-only and not persisted.
 - Dependabot opens weekly PRs for npm packages and Actions; each runs the full CI,
@@ -63,6 +64,10 @@ left by an earlier version is deleted on startup.
 - **Enter and correct results** in the portal (or start without a spreadsheet) and
   **download everything as Excel**. The download has the portal's layout: data, ranges and
   info sheets are kept; the original file's colours, formulas and comment columns are not
+- **Read lab PDFs** on the device: rows are recognised without relying on one laboratory's
+  layout, matched to your markers by exact names (Ukrainian, English, abbreviations), units
+  converted when the factor is known, and every line is shown for checking before it is
+  added. Scans (pictures) and password-protected files are not supported
 - **Doctor report**: what needs attention, what came back into range, previous values
   and changes — print or save as PDF (A4)
 - **English / Українська** interface, including explanations; dark mode; keyboard
@@ -72,7 +77,7 @@ left by an earlier version is deleted on startup.
 
 ```bash
 npm install
-npm run build        # → dist/index.html (one self-contained file, ~800 KB) + dist/_headers
+npm run build        # → dist/index.html (one self-contained file, ~2.5 MB, mostly the PDF reader) + dist/_headers
 ```
 
 Open `dist/index.html` in any browser (double-click works, no server needed) and drop in
