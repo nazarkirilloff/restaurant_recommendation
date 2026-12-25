@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 const { chromium } = createRequire(import.meta.url)("playwright");
 const root = fileURLToPath(new URL("..", import.meta.url));
 const dist = (f) => readFileSync(join(root, "dist", f));
+const brand = JSON.parse(readFileSync(join(root, "src/brand.json"), "utf8"));
 const shots = process.env.SHOTS;
 const results = [];
 const check = (name, ok, detail = "") => results.push({ name, ok: !!ok, detail });
@@ -45,7 +46,7 @@ try {
   const cdp = await context.newCDPSession(page);
   const m = await cdp.send("Page.getAppManifest");
   const { installabilityErrors: ie } = await cdp.send("Page.getInstallabilityErrors");
-  check("the browser accepts the manifest", /Lab Results Portal/.test(m.data ?? "") && m.errors.length === 0, JSON.stringify(m.errors));
+  check("the browser accepts the manifest", JSON.parse(m.data || "{}").name === brand.en && m.errors.length === 0, JSON.stringify(m.errors));
   check("the page can be installed", ie.length === 0, JSON.stringify(ie));
 
   const cached = () => page.evaluate(async () => (await (await caches.open("portal-page")).keys()).map((r) => r.url));
@@ -65,7 +66,7 @@ try {
   await page.waitForTimeout(300);
   await stop();
   await page.goto(app);
-  check("a server error doesn't replace the copy", (await page.title()) === "Lab Results Portal", await page.title());
+  check("a server error doesn't replace the copy", (await page.title()) === brand.en, await page.title());
 
   server = createServer(handler);
   await listen(port);

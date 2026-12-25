@@ -85,6 +85,24 @@ function withoutNetworkCode(): Plugin {
   };
 }
 
+/** Puts the portal's name (src/brand.json, the only place it is written) into the page title and the app manifest. */
+function brandName(): Plugin {
+  const brand = JSON.parse(readFileSync(new URL("./src/brand.json", import.meta.url), "utf8")) as { en: string; short: string };
+  let outDir = "dist";
+  return {
+    name: "brand-name",
+    configResolved(config) {
+      outDir = config.build.outDir;
+    },
+    transformIndexHtml: { order: "pre", handler: (html) => html.replace("%PORTAL_NAME%", () => brand.en) },
+    writeBundle() {
+      const file = join(outDir, "manifest.webmanifest");
+      const manifest = JSON.parse(readFileSync(file, "utf8")) as object;
+      writeFileSync(file, JSON.stringify({ name: brand.en, short_name: brand.short, ...manifest }, null, 2) + "\n");
+    },
+  };
+}
+
 /** Licence notices of bundled libraries, kept in the file people receive. */
 const NOTICES =
   "<!-- Bundled software: React (MIT, Meta Platforms); Lucide icons (ISC); SheetJS CE (Apache-2.0, SheetJS LLC); " +
@@ -141,7 +159,7 @@ function contentSecurityPolicy(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [withoutNetworkCode(), react(), viteSingleFile(), contentSecurityPolicy()],
+  plugins: [brandName(), withoutNetworkCode(), react(), viteSingleFile(), contentSecurityPolicy()],
   worker: { plugins: () => [withoutNetworkCode()] },
   server: {
     port: 5173,

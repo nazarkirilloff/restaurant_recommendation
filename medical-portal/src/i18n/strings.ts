@@ -1,3 +1,4 @@
+import brand from "../brand.json";
 import type { ParseErrorCode, Status } from "../types";
 import type { Trend } from "../lib/trend";
 
@@ -16,7 +17,7 @@ const en = {
   langName: "English",
   switchLangLabel: "Українська",
   app: {
-    title: "Lab Results Portal",
+    title: brand.en,
     intro:
       "Upload a spreadsheet of blood, urine, or stool results to see what's in range, what's off, and how it's trending over time.",
     filtered: "Filtered:",
@@ -325,7 +326,7 @@ const en = {
     back: "Back to dashboard",
     print: "Print / save as PDF",
     disclaimer:
-      "Prepared from the patient's own spreadsheet with Lab Results Portal. An educational summary, not a diagnosis; reference ranges are those given in the file.",
+      `Prepared from the patient's own spreadsheet with ${brand.en}. An educational summary, not a diagnosis; reference ranges are those given in the file.`,
   },
   privacy: {
     title: "Privacy and limits",
@@ -339,7 +340,7 @@ const en = {
   },
   footer: {
     privacy: "Your data stays in your browser. Nothing is uploaded or stored.",
-    version: "Lab Results Portal · v0.1",
+    version: `${brand.en} · v0.1`,
   },
 };
 
@@ -350,7 +351,7 @@ const uk: Strings = {
   langName: "Українська",
   switchLangLabel: "English",
   app: {
-    title: "Портал результатів аналізів",
+    title: brand.uk,
     intro:
       "Завантажте таблицю з результатами аналізів крові, сечі чи калу, щоб побачити, що в нормі, що поза нею і як показники змінюються з часом.",
     filtered: "Фільтр:",
@@ -661,7 +662,7 @@ const uk: Strings = {
     back: "До панелі",
     print: "Друк / зберегти в PDF",
     disclaimer:
-      "Складено з власної таблиці пацієнта за допомогою Порталу результатів аналізів. Ознайомчий підсумок, не діагноз; референтні діапазони взято з файлу.",
+      `Складено з власної таблиці пацієнта за допомогою порталу «${brand.uk}». Ознайомчий підсумок, не діагноз; референтні діапазони взято з файлу.`,
   },
   privacy: {
     title: "Конфіденційність і обмеження",
@@ -675,7 +676,7 @@ const uk: Strings = {
   },
   footer: {
     privacy: "Дані залишаються у вашому браузері. Нічого не завантажується і не зберігається.",
-    version: "Портал результатів аналізів · v0.1",
+    version: `${brand.uk} · v0.1`,
   },
 };
 

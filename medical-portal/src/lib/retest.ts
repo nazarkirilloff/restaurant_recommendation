@@ -1,3 +1,4 @@
+import brand from "../brand.json";
 import type { Marker, ParsedWorkbook, RangeMode, Status } from "../types";
 import { isOutOfRange, latestStatus } from "./ranges";
 
@@ -62,7 +63,7 @@ export function calendarFile(date: Date, title: string, details: string, now = n
     [
       "BEGIN:VCALENDAR",
       "VERSION:2.0",
-      "PRODID:-//Lab Results Portal//EN",
+      `PRODID:-//${brand.en}//EN`,
       "BEGIN:VEVENT",
       `UID:${stamp}-${day(date)}@lab-results-portal`,
       `DTSTAMP:${stamp}`,

@@ -1,6 +1,4 @@
 {
-  "name": "Lab Results Portal",
-  "short_name": "Lab Results",
   "description": "Read your lab results on your own device.",
   "id": "./",
   "start_url": "./",
