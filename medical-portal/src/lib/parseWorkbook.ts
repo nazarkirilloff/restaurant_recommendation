@@ -1,5 +1,6 @@
 import * as XLSX from "xlsx";
 import type { DataSheet, HealthEvent, InfoSheet, Person, Marker, Measurement, ParseResult, ReferenceRange } from "../types";
+import { percentOrShare } from "./comparable";
 import { isoDay } from "./dates";
 import { dayBeforeMonth, isMonthFirst, localDate, parseDateText } from "./format";
 import { alternatives } from "./person";
@@ -65,22 +66,6 @@ function resultText(cell: Cell | undefined, range: ReferenceRange, unit: string 
   // Results of formulas (1.6666666666666667) don't need more than six digits.
   const digits = Math.abs(n) >= 1e6 || String(n).length < 9 ? 12 : 6;
   return cleanNumber(Number(n.toPrecision(digits)));
-}
-
-/** Whether the range beside a percent cell is written in percent ("0–1", "40–50") or in shares ("0–0.05", "0.40–0.50"). */
-function percentOrShare(v: number, range: ReferenceRange, name: string): "percent" | "share" | null {
-  const top = "high" in range ? range.high : "low" in range ? range.low : Infinity;
-  if (top >= 1) return "percent";
-  const low = "low" in range ? range.low : 0;
-  if (low > 0) {
-    // The two readings are a hundred times apart: the right one is near the range.
-    const away = (n: number) => Math.abs(Math.log(n < low ? low / n : n > top ? n / top : 1));
-    const [share, percent] = [away(v), away(v * 100)];
-    return Math.abs(share - percent) < Math.log(3) ? null : share < percent ? "share" : "percent";
-  }
-  // "0–0.01" and "<0.06" beside 0.5% and 5.5%; "0–0.5" may be either.
-  if (top < 0.2 && v * 100 > top * 10) return "share";
-  return /%/.test(name) ? "percent" : null;
 }
 
 /** "5.6" typed into Excel can turn into the 5th of June: the result is gone. */
@@ -232,22 +217,21 @@ function detectLayout(ws: XLSX.WorkSheet, range: XLSX.Range, dates: Dates): Layo
 }
 
 /** The heading of another table below the first one, with its own dates: perhaps in other columns, or with a group's name instead of "Marker". */
-function nextTable(ws: XLSX.WorkSheet, range: XLSX.Range, dates: Dates, r: number, { columns }: Layout): Layout | null {
-  let named = false;
-  let others = 0;
-  let texts = 0;
+function nextTable(ws: XLSX.WorkSheet, range: XLSX.Range, dates: Dates, r: number, { columns, dateColumns }: Layout): Layout | null {
+  const cells: { c: number; cell: Cell | undefined; text: string }[] = [];
   for (let c = range.s.c; c <= range.e.c; c++) {
     const cell = cellAt(ws, r, c);
     const text = cellText(cell);
-    if (!text) continue;
-    if (isNameTitle(text)) named = true;
-    if (c === columns.nameEn) continue;
-    others++;
-    // Dates as text only: a result that Excel turned into a date is one, too.
-    if ((typeof cell?.v === "string" && (headerDate(cell) || headerDate(cell, false, true))) || (c === columns.standard && ROLE_PATTERNS.some(([role, re]) => role === "standard" && re.test(text)))) texts++;
+    if (text) cells.push({ c, cell, text });
   }
-  if (named) return layoutOf(ws, range, dates, r);
-  return others > 0 && (texts === others || (columns.standard !== undefined && ROLE_PATTERNS.some(([role, re]) => role === "standard" && re.test(cellText(cellAt(ws, r, columns.standard!)))))) ? layoutOf(ws, range, dates, r, columns.nameEn) : null;
+  if (cells.some((x) => isNameTitle(x.text))) return layoutOf(ws, range, dates, r);
+  // "Гормони | Норма | 11.03.2025". A row of dates alone is data: "Дата щеплення | | 05.03.2024".
+  const isDate = (cell: Cell | undefined) => !!(headerDate(cell, dates.since1904) ?? headerDate(cell, dates.since1904, true));
+  const role = (text: string) => ROLE_PATTERNS.find(([, re]) => re.test(text))?.[0];
+  const others = cells.filter((x) => x.c !== columns.nameEn);
+  const heading = others.some((x) => x.c === columns.standard && role(x.text) === "standard") && others.some((x) => isDate(x.cell)) &&
+    others.every((x) => isDate(x.cell) || (role(x.text) && !dateColumns.some((d) => d.col === x.c)));
+  return heading ? layoutOf(ws, range, dates, r, columns.nameEn) : null;
 }
 
 function readInfoSheet(name: string, ws: XLSX.WorkSheet, range: XLSX.Range): InfoSheet {

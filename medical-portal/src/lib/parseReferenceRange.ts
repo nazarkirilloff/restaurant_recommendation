@@ -42,7 +42,7 @@ const GROUP_WORD = String.raw`(?:men|man|males?|women|woman|females?|чол(?:о
 const WORD_LIMIT = /^((?:negativ|негатив|не виявл|not detected|non-?reactive|не ?реактивн)[^\d<>≤≥(]*?)\s*[:(–-]?\s*((?:[<≤]=?|до\s|менше\s|up to\s|0(?:[.,]0+)?\s*[-–—])\s*\d+(?:[.,]\d+)?(?![\d:])[^()]*)\)?$/iu;
 /** These words say what is wrong, not what is normal: "> 1.1 positive", "≥ 6.5 % diabetes". */
 const WRONG = /(?<![\p{L}-])(?<!(?:no|non|not|without|без|не)\s)(?:(?:слабо)?позитив|positiv|reactive|(?:слабо)?реактивн|borderline|gr[ae]y|elevated|high(?!er)|low(?!er)|підвищ|висок|низьк|знижен|межов|сумнівн|deficien|insufficien|дефіцит|недостатн|(?:pre-?)?diabet|(?:перед)?діабет|abnormal|risk|ризик)/iu;
-const HARMLESS = /(?<!\p{L})(?:(?:low|no|minimal)\s+risk|(?:низьк|мінімальн)\p{L}*\s+ризик\p{L}*|без\s+ризику)/giu;
+const HARMLESS = /(?<!\p{L})(?:(?:low|no|minimal)(?:\s+\p{L}+){0,2}\s+risk|(?:низьк|мінімальн)\p{L}*(?:\s+\p{L}+){0,2}\s+ризик\p{L}*|без\s+ризику|(?:high|low|низьк\p{L}*|висок\p{L}*)\s*(?:=|is|[-–—])\s*(?:better|good|краще|добре)|high[\s-]sensitiv\p{L}*|висок\p{L}*\s+чутлив\p{L}*)/giu;
 const isWrong = (text: string | undefined) => !!text && WRONG.test(text.replace(HARMLESS, " "));
 /** A power without its superscript: "<10⁴ КУО/мл" as "<104 КУО/мл". */
 const LOST_CULTURE = /^\D*10[2-8]\s*(?:КУО|КОЕ|CFU)/iu;
@@ -69,7 +69,7 @@ function tidy(raw: string): { body: string; note?: string } {
 }
 
 const POWER = /(?:x|×|х)?\s*10(?:[\^*]\d{1,2}|[⁰¹²³⁴-⁹]+)|1[.,]73\s*(?:кв\.?\s*)?(?:(?:m|м)(?:2|²)?)?|\/\s*100(?=\s*\p{L})|\/\s*24(?=\s*\p{L})|(?<=\p{L})[2²³]/giu;
-const WORDS = /^(?:(.*?)[-–—:,\s]+)?((?:negativ|негатив|не виявл|not detected|normal|норма|optimal|оптимал|desirabl|бажан|acceptabl|рекоменд|positiv|позитив|borderline|elevated|підвищ|deficien|дефіцит|(?:low|no|minimal)\s+risk|(?:низьк|мінімальн)\p{L}*\s+ризик|без\s|no\s|non-?)\p{L}*(?:\s+\p{L}+)*)$/iu;
+const WORDS = /^(?:(.*?)[-–—:,\s]+)?((?:negativ|негатив|не виявл|not detected|normal|норма|optimal|оптимал|desirabl|бажан|acceptabl|рекоменд|positiv|позитив|borderline|elevated|підвищ|deficien|дефіцит|(?:low|no|minimal)(?:\s+\p{L}+){0,2}\s+risk|(?:низьк|мінімальн)\p{L}*(?:\s+\p{L}+){0,2}\s+ризик|без\s|no\s|non-?)\p{L}*(?:\s+\p{L}+)*)$/iu;
 const FOR_WHOM = new RegExp(String.raw`^(.*?)\s*(?<!\p{L})((?:for\s+|для\s+)?${GROUP_WORD})$`, "iu");
 /** What stands after the numbers: a unit, a word about them, or something that makes the whole range unsafe to use. */
 function after(text: string): { unit?: string; word?: string } | null {

@@ -120,6 +120,29 @@ const looksLikeUnit = (text: string) => {
   return !!u && !u.dim.startsWith("=") ? true : new RegExp(`^${UNIT_START}`, "iu").test(text);
 };
 
+/** "< 5.2 бажаний", "≥ 6.5 % діабет": what a number would mean. */
+const JUDGED = /(?<!\p{L})(?:норм|normal|бажан|desirab|optimal|оптимал|acceptab|прийнятн|рекоменд|recommend|дефіцит|deficien|insufficien|недостатн|межов|borderline|(?:пред|переддіа|перед)?діабет|(?:pre-?)?diabet|risk|ризик)/iu;
+const ANSWER = /(?<!\p{L})(?:негатив|позитив|negativ|positiv|(?:non-?|не ?)?reactiv|(?:не ?)?реактивн)/iu;
+/**
+ * Whether a row explains results instead of holding one: "< 5.2 бажаний | 5.2 - 6.2 межовий | > 6.2 високий".
+ * "unsure": "< 5 | 5 - 40" may be either.
+ */
+function explains(cells: string[]): boolean | "unsure" {
+  const list = cells.flatMap((c) => {
+    const m = RANGE_RE.exec(c);
+    if (!m) return [];
+    const r = parseReferenceRange(m[1]);
+    return [{ words: c.slice(c.indexOf(m[1]) + m[1].length), low: "low" in r ? r.low : NaN, high: "high" in r ? r.high : NaN }];
+  });
+  if (!list.length || cells.some((c) => VALUE_RE.test(c) || (VALUE_UNIT_RE.test(c) && !RANGE_RE.test(c)))) return false;
+  if (JUDGED.test(list[0].words)) return true;
+  const each = (test: (a: (typeof list)[0], b: (typeof list)[0]) => boolean) => list.length > 1 && list.slice(1).every((b, i) => test(list[i], b));
+  const rising = each((a, b) => b.low >= a.high);
+  if (list.length > 2) return rising || each((a, b) => a.low >= b.high);
+  if (rising && list.some((x) => JUDGED.test(x.words) || ANSWER.test(x.words))) return true;
+  return rising && list[1].low === list[0].high ? "unsure" : false;
+}
+
 /** "1 250" → "1250" */
 const joined = (text: string) => restorePower(restorePower(text, true)).replace(/(?<![\d.,\p{L}])([1-9]\d{0,2})((?: \d{3})+)(?![\d.,]*\d)/gu, (_, a: string, b: string) => a + b.replace(/ /g, ""));
 
@@ -140,6 +163,9 @@ function readRow(given: string[]): Omit<ReportRow, "section"> | null {
   }
   const name = cells[0].replace(/^\d{1,3}[.)]\s+/, "").replace(/[:*\s]+$/, "");
   if ((name.match(/\p{L}/gu) ?? []).length < 2 || name.length > 90 || NOT_A_MARKER.test(name)) return null;
+
+  const explained = explains(cells.slice(1));
+  if (explained === true) return null;
 
   let value = "";
   let unit = "";
@@ -212,6 +238,7 @@ function readRow(given: string[]): Omit<ReportRow, "section"> | null {
     else if (!missedBefore && (range || !(missed || strange))) value = limit;
     else range ||= limit;
   }
+  if (explained && value === limit) [value, missed] = ["", true];
   // Shown without a value, for the person to fill in from the paper.
   if (!value && missed && range) return { name, value: "", unit, range: range.replace(/\s+/g, " ") };
   // A lone number after some text isn't enough: page totals, ages, codes…

@@ -89,6 +89,22 @@ function rangeTimes(r: ReferenceRange, k: number, unit: string): ReferenceRange 
   }
 }
 
+/** Whether a percent beside a range without a unit is meant as 45 ("0–1", "40–50") or as 0.45 ("0–0.05", "0.80–1.20"). Null: nobody can tell. */
+export function percentOrShare(share: number, range: ReferenceRange, name: string): "percent" | "share" | null {
+  const low = "low" in range ? range.low : 0;
+  const top = "high" in range ? range.high : low > 0 ? low * 10 : Infinity;
+  if (low > 0) {
+    // The two readings are a hundred times apart: the right one is near the range.
+    const away = (n: number) => Math.abs(Math.log(n < low ? low / n : n > top ? n / top : 1));
+    const [a, b] = [away(share), away(share * 100)];
+    return Math.abs(a - b) < Math.log(3) ? null : a < b ? "share" : "percent";
+  }
+  if (top >= 1) return "percent";
+  // "0–0.01" and "<0.06" beside 0.5% and 5.5%; "0–0.5" may be either.
+  if (top < 0.2 && share * 100 > top * 10) return "share";
+  return /%/.test(name) ? "percent" : null;
+}
+
 // --- "1,100" -----------------------------------------------------------------------
 /** What a comma means in a file: in its ranges, which one author wrote, and in its results, which may be typed later. */
 export interface Comma {
@@ -273,8 +289,7 @@ export function comparableMarker(m: Marker, comma: Comma = { ranges: null, resul
     const own = ownUnit(x.raw)?.[1];
     let plain = plainValue(x, comma, factorBetween(own, rangeUnit(standard), m.nameEn) === 1 ? standard : undefined);
     // "45%" beside "0.40–0.50".
-    const top = "high" in standard ? standard.high : "low" in standard ? standard.low : 1;
-    const share = own === "%" && !rangeUnit(standard) && top < 1;
+    const share = own === "%" && !rangeUnit(standard) && isNumericRange(standard) && "numeric" in x.value && percentOrShare(x.value.numeric / 100, standard, `${m.nameEn} ${m.nameUa}`) !== "percent";
     if (plain && doubtful(plain.raw)) plain = { ...plain, raw: plain.raw.replace(",", ".") };
     return plain && !share ? inUnit(plain, unit, m.nameEn) : { ...x, value: { kind: "qualitative" as const, text: x.raw } };
   });
