@@ -220,6 +220,9 @@ dialog.dg{color:var(--ink);background:var(--su);border:0;padding:0;width:calc(10
 }
 html{scroll-padding:12px 0 96px}h1,h2,h3,.nm,.op-n b,.cmp th,.a4 th,.a4 td{hyphens:auto}.nm{overflow-wrap:anywhere;min-width:0}.rd .vl-l b{font-size:26px}.rowz .grow,.cmp th,.cmp td,.rd .vl,.unr li{overflow-wrap:anywhere}.rowz .grow{min-width:0;flex:1 1 180px}.cmp{table-layout:fixed}.unr{border-left-color:var(--er)}.unr ul{margin:6px 0;padding-left:20px;list-style:disc}
 @media(max-width:699px){.dt-h .em{width:130px;height:130px;right:-26px;top:-6px}.dt-h h1,.dt-h p{max-width:calc(100% - 100px)}.dt-h h1{font-size:clamp(26px,8.6vw,40px)}.a4 table{table-layout:fixed}.a4 td,.a4 th{overflow-wrap:anywhere;white-space:normal!important}}
-@media(max-width:359px){.ty b{font-size:13px}}
+@media(max-width:359px){.ty b{font-size:13px}.arc thead{font-size:12px}.arc tbody th{font-size:13px}.arc tbody th small{font-size:12px}.arc .st{gap:3px;font-size:14px}.arc td:last-child{width:36px}.arc .ib-b{width:36px}}
+@media(max-width:699px){.arc-g{display:none}}
+/* The coloured strip only repeats the numbers beside it. */
+@media(min-width:700px) and (max-width:819px){.arc .arc-m:nth-child(7),.arc-g{display:none}}
 @media(min-width:1100px) and (max-width:1343px){.big>.pt h2{font-size:21px}}
 @media print{.a4{font-size:10pt;line-height:1.3}.a4 h2{font-size:17pt}.a4 h3{margin:10px 0 3px}.a4 th,.a4 td{padding-top:2px;padding-bottom:2px}.a4-g li{margin-top:2px}.a4-q i{height:24px}.a4-n{margin-top:10px}}

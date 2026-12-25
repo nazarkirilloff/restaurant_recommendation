@@ -105,7 +105,7 @@ function Archive() {
           ))}
         </tbody>
       </table>
-      {days.some((d) => d.other > 0) && <p className="mu">{a.grey}</p>}
+      {days.some((d) => d.other > 0) && <p className="mu arc-g">{a.grey}</p>}
       {days.length > 1 && (
         <section className="bx" aria-live="polite">
           <h2>{a.cmp}</h2>

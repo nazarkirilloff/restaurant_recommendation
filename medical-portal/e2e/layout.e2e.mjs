@@ -30,6 +30,13 @@ await suite("layout", async ({ check, site, browser }) => {
             if (r.right > W + 1) found.push(`outside ${e.className || e.tagName}`);
             else if (!e.children.length && e.scrollWidth > e.clientWidth + 1 && s.display !== "inline" && s.overflowX !== "visible" && !/INPUT|SELECT|OPTION/.test(e.tagName)) found.push(`cut ${e.className || e.tagName}`);
           }
+          // The page's margins can hide a table that is wider than its place, until a font is a little wider.
+          for (const e of document.querySelectorAll("main table,dialog table")) {
+            const box = e.parentElement;
+            const pad = getComputedStyle(box);
+            const room = box.clientWidth - parseFloat(pad.paddingLeft) - parseFloat(pad.paddingRight);
+            if (room > 0 && !e.closest(".a4,.scroll") && e.getBoundingClientRect().width > room + 1) found.push(`table wider than its place by ${Math.ceil(e.getBoundingClientRect().width - room)}`);
+          }
           const a4 = document.querySelector(".a4");
           if (a4 && W >= 700 && a4.scrollWidth > a4.clientWidth + 1) found.push("report cut");
           return [...new Set(found)].slice(0, 4).join(", ");
