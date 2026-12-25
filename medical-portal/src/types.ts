@@ -92,6 +92,8 @@ export interface Marker {
   standard: ReferenceRange;
   biohacker: ReferenceRange;
   measurements: Measurement[];
+  /** Results without a unit, shown apart from the marker of the same name because they may be in another unit. */
+  apart?: true;
   /** The same for "1,100" in the ranges. */
   comma?: { standard?: Reading; biohacker?: Reading };
   /** Full cell text where a cell lists ranges for several groups. */
@@ -143,6 +145,7 @@ export type ParseErrorCode =
   | "numbersUnreadable"
   | "noResultSheets"
   | "tooComplex"
+  | "notLoaded"
   | "timeout";
 
 export type ParseResult =

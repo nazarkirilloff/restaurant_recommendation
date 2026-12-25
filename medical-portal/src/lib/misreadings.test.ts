@@ -7,7 +7,8 @@ import { comparable } from "./comparable";
 import { isoDay } from "./dates";
 import { resultOn, setResults } from "./edit";
 import { comparePair, courses, history } from "./history";
-import { applyImport } from "./importRows";
+import { exportWorkbook } from "./exportWorkbook";
+import { applyImport, startsTicked } from "./importRows";
 import { readLabReport, type TextItem } from "./labReport";
 import { matchRows } from "./matchMarker";
 import { parseBytes } from "./parseFile";
@@ -196,5 +197,79 @@ describe("found by the third review", () => {
     const rows = matchRows(report.rows, wb).map((match) => ({ match, target: match.target, value: match.value, use: true }));
     expect(applyImport(wb, rows, new Date(2025, 5, 1)).data[0].markers[0].measurements.at(-1)!.raw).toBe("6.5");
     expect(report.skipped).toEqual(["Щось інше  12  незрозуміло"]);
+  });
+});
+
+describe("found by the fourth review", () => {
+  const results = (rows: Cell[][]) => {
+    const { workbook, unread } = read(rows);
+    return { all: workbook.data[0].markers.map((m) => [m.nameEn, ...m.measurements.map((x) => `${isoDay(x.date)} ${x.raw}`)]), unread };
+  };
+  it("never drops a dated column in silence", () => {
+    for (const h of ["11.03.2025 (зміна дози)", "11.03.2025 change of dose", "11.03.2025, од/л", "Результат, од. 11.03.2025", "11.03.2025 (Units: mg/dL)", "11.03.2025 (note: fasting)", "11.03.2025 different lab", "11.03.2025 Differential", "11.03.2025 Норма-лаб"]) {
+      expect(results([["Marker EN", "Reference", "11.03.2024", h], ["ALT", "<41", 30, 90]])).toEqual({ all: [["ALT", "2024-03-11 30", "2025-03-11 90"]], unread: undefined });
+    }
+    expect(results([["Marker EN", "11.03.2024", "11.03.2025", "Зміна з 11.03.2024", "11.03.2025 change"], ["ALT", 30, 90, 60, 200]])).toEqual({ all: [["ALT", "2024-03-11 30", "2025-03-11 90"]], unread: ["Blood: Зміна з 11.03.2024", "Blood: 11.03.2025 change"] });
+    expect(results([["Marker EN", "11.03.2024", "11.03.2025 (note: fasting)"], ["Nitrite", "negative", "positive"]]).unread).toEqual(["Blood: 11.03.2025 (note: fasting)"]);
+  });
+  it("reads all dates of a file the same way", () => {
+    expect(results([["Marker EN", "1/25/2025", "2/10/2025 LabCorp"], ["ALT", 30, 90], ["Marker EN", "3/11/2025"], ["AST", 5]]).all).toEqual([["ALT", "2025-01-25 30", "2025-02-10 90"], ["AST", "2025-03-11 5"]]);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Marker EN", "2/10/2025"], ["pH", 6]]), "Urine");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Marker EN", "1/25/2025"], ["ALT", 6]]), "Blood");
+    const p = parseBytes("x.xlsx", XLSX.write(wb, { type: "array", bookType: "xlsx" }));
+    expect(p.ok && p.workbook.data.map((x) => isoDay(x.dates[0]))).toEqual(["2025-02-10", "2025-01-25"]);
+    // A planned day without results proves nothing.
+    const next = `01/09/${new Date().getFullYear() + 1}`;
+    expect(results([["Marker EN", "05/02/2020", next], ["ALT", 30, ""]]).all).toEqual([["ALT", "2020-02-05 30"]]);
+  });
+  it("finds every table of a sheet", () => {
+    expect(results([["Marker EN", "Reference", "11.03.2024"], ["ALT", "<41", 30], ["", "Marker EN", "Reference", "11.03.2025"], ["", "AST", "<41", 90]]).all).toEqual([["ALT", "2024-03-11 30"], ["AST", "2025-03-11 90"]]);
+    expect(results([["Показник", "Норма", "11.03.2024"], ["АЛТ", "<41", 30], ["Гормони", "Норма", "11.03.2025"], ["ТТГ", "0.4-4.0", 9]]).all).toEqual([["АЛТ", "2024-03-11 30"], ["ТТГ", "2025-03-11 9"]]);
+    expect(results([["Marker EN", "11.03.2024"], ["ALT", 30], ["Marker EN", "2025-03-11", "May 2025"], ["AST", 90, 80]]).unread).toEqual(["Blood: May 2025"]);
+  });
+  const percent = (v: number): Cell => ({ t: "n", v, z: "0.0%" });
+  it.each([
+    ["Ретикулоцити", "0,2-1,2", 0.008, "ok"], ["Базофіли", "0-1,2", 0.02, "high"], ["HbA1c %", "<0.06", 0.055, "ok"], ["Basophils %", "0-0.01", 0.005, "ok"], ["Basophils %", "0-0.5", 0.008, "high"], ["Basophils", "0-0.5", 0.008, "none"],
+  ])("percent cell: %s %s %s is %s", (name, range, v, want) => expect(tone(range, percent(v), name)).toBe(want));
+  it.each([
+    ["4-10 10^9/л", "6 500 /мкл", "ok"], ["150-400 10^9/л", "250 000 /мкл", "ok"], ["150-400 10^9/л", "250\u00a0000 /мкл", "ok"], ["150-400 10^9/л", "250 109/л", "ok"],
+    ["≥1.0 reactive", 3.5, "none"], ["> 1.0 реактивний", 0.1, "none"], ["≥1.0 S/CO reactive", 3.5, "none"], ["≥ 6.5 % diabetes", 7.2, "none"], ["≥6.5 (diabetes)", 7.2, "none"], [">240 high risk", 300, "none"], [">5.0 високий ризик", 6, "none"], [">6.2 high", 5, "none"],
+    ["<5.0 low risk", 4, "ok"], ["<5,0 низький ризик", 6, "high"], ["<1.0 non-reactive", 0.3, "ok"], ["<1.0 не реактивний", 0.3, "ok"], [">90 (higher = better)", 95, "ok"], ["<5.7 % no diabetes", 5, "ok"],
+    ["Negative", "не виявлено росту", "ok"], ["Negative", "відсутність", "ok"], ["Negative", "none detected", "ok"], ["Negative", "негат.", "ok"], ["Negative", "н/в", "none"], ["жовтий", "солом'яно-жовтий", "ok"], ["жовтий", "соломʼяно-жовтий", "ok"],
+  ] as [string, Cell, string][])("%s with %s: %s", (range, value, want) => expect(tone(range, value)).toBe(want));
+
+  it("writes numbers into a file as they are shown, and leaves what nobody can tell", () => {
+    const again = (rows: Cell[][]) => {
+      const { workbook } = read([["Marker EN", "Reference", "2025-01-05"], ...rows]);
+      const p = parseBytes("x.xlsx", exportWorkbook(workbook));
+      if (!p.ok) throw new Error(p.code);
+      const say = (wb: ParsedWorkbook) => rowsOf(wb).map((r) => [r.marker.nameEn, r.verdict.tone]);
+      expect(say(p.workbook)).toEqual(say(workbook));
+      return p.workbook.data[0].markers.map((m) => `${m.standard.raw} | ${m.measurements[0].raw}`);
+    };
+    expect(again([["TSH", "0,4-4,0", "2,4"], ["B12", "200-1,100", "1,250"], ["Ferritin", "30-400", "1,234"], ["X", "200-900", "1,100"]])[2]).toMatch(/^30-400 \| 1,234/);
+    expect(again([["TSH", "0.4-4.0", 2.4], ["SG", "1.005-1.030", "1,018"]])[1]).toBe("1.005-1.030 | 1.018");
+    expect(again([["TSH", "0.4-4.0", 2.4], ["B12", "200-1,100", "1,050"]])[1]).toBe("200-1100 | 1050");
+    expect(again([["Glucose", "3,9-5,6", 5.1], ["TSH", "0.4-4.0", 2.4], ["Ferritin", "<400", "1,749"], ["Y", "<1,000", 450]])).toHaveLength(4);
+  });
+
+  const lines = (...rows: string[][]) => readLabReport([rows.flatMap((cells, y) => cells.map((text, i): TextItem => ({ text, x: i * 400, y: 10 + y * 20, w: Math.min(390, text.length * 5), h: 10 })))]);
+  it.each([
+    [["Ferritin", "> 2000 ng/mL H", "< 400"], "> 2000", "< 400"], [["Ferritin", "> 2000 H", "ng/mL", "< 400"], "> 2000", "< 400"], [["CRP", "> 5.0 mg/dL High", "< 0.5"], "> 5.0", "< 0.5"], [["D-димер", "> 20 мг/л FEU", "< 0.5"], "> 20", "< 0.5"],
+    [["Anti-CCP", "> 200 RU/ml", "< 17"], "> 200", "< 17"], [["HBsAg", "> 250 COI", "< 1.0"], "> 250", "< 1.0"], [["HIV", "> 100 Index", "< 1.0"], "> 100", "< 1.0"], [["eGFR", ">90 mL/min/1.73m2", ">59"], ">90", ">59"],
+    [["Anti-HCV", "< 0.1 Index", "< 1.0"], "< 0.1", "< 1.0"], [["Anti-TPO", "менше 5.0", "МО/мл", "< 34"], "< 5.0", "< 34"], [["Феритин", "450 нг/мл", "< 400 нг/мл"], "450", "< 400"], [["Anti-HCV", "щось дивне", "S/CO", "< 1.0"], "", "< 1.0"],
+    [["Лейкоцити", "0-5", "в п/з", "10-15"], "", "0-5"], [["Лейкоцити", "2-4", "в п/з", "10-15", "0 - 5"], "", "0 - 5"], [["Еритроцити 8 - 10 в п/з 0 - 2"], "8 - 10", "0 - 2"],
+  ])("PDF %j", (cells, value, range) => expect(lines(cells).rows[0]).toMatchObject({ name: cells[0].split(/ \d/)[0], value, range }));
+  it("doesn't take explanations for results, and lists what it can't read", () => {
+    const wb = read([["Marker EN", "Reference", "2025-01-05"], ["ALT", "<41", 6]]).workbook;
+    const { rows } = lines(["Вітамін D", "45 нг/мл", "30 - 100"], ["Дефіцит", "< 20 нг/мл"], ["Феритин", "< 5 нг/мл", "30 - 400"]);
+    expect(matchRows(rows, wb).map((m) => [m.row.name, startsTicked(m)])).toEqual([["Вітамін D", true], ["Дефіцит", false], ["Феритин", true]]);
+    expect(lines(["Нітрити негативно негативно"], ["WBC 12.4 High 3.4-10.8 x10E3/uL"], ["Результати дійсні разом із бланком"]).skipped).toHaveLength(2);
+  });
+  it("reads the date of an American report", () => {
+    const day = (...x: string[]) => isoDay(readLabReport([x.map((text, i) => ({ text, x: 0, y: 10 + i * 20, w: 100, h: 10 }))], new Date(2025, 11, 1)).date!);
+    expect(day("Date Collected: 02/10/2025", "Date Reported: 02/13/2025")).toBe("2025-02-10");
+    expect(day("Дата взяття: 02/10/2025", "Дата видачі: 03/10/2025")).toBe("2025-10-02");
   });
 });

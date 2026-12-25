@@ -150,7 +150,7 @@ describe("cabinet contents", () => {
   });
 
   it("refuses a format it doesn't know", () => {
-    expect(readDoc({ ...emptyDoc(), v: 2 })).toBeNull();
+    expect(readDoc({ ...emptyDoc(), v: 1 })).toBeNull();
     expect(readDoc({ v: 1 })).toBeNull();
     expect(readDoc(null)).toBeNull();
   });

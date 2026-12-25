@@ -1,6 +1,6 @@
 import type { Marker, ParsedWorkbook } from "../types";
 import { commaOf, comparableMarker, doubtful } from "./comparable";
-import { parseDateText } from "./format";
+import { dayBeforeMonth, isMonthFirst, parseDateText } from "./format";
 import { isNumericRange, parseReferenceRange } from "./parseReferenceRange";
 import { parseValue, restorePower } from "./parseValue";
 import { parseUnit } from "./unitMath";
@@ -81,7 +81,10 @@ const WORDS = String.raw`(?:не виявлен\p{L}*|не знайден\p{L}*|
 
 const VALUE_RE = new RegExp(String.raw`^(${NUM})${FLAG}$`, "u");
 const VALUE_UNIT_RE = new RegExp(String.raw`^(${NUM})${FLAG}\s*(${UNIT_START}.*)$`, "iu");
-const LIMIT_UNIT_RE = new RegExp(String.raw`^([<>≤≥]=?\s*${NUM})${FLAG}\s*(${UNIT_START}\S*(?:\s*\/\s*\S+)?)$`, "iu");
+/** "> 2000 ng/mL H", "> 250 COI", "менше 5.0": a result off the scale, or a range; whatever stands after the number. */
+const LIMIT_TEXT_RE = new RegExp(String.raw`^([<>≤≥]=?|[Мм]енше|[Бб]ільше)\s*(${NUM})(?![\d.,:])${FLAG}\s*(\D.*|)$`, "u");
+const HAS_RANGE = new RegExp(String.raw`(?<![\p{L}\d/^.,])${RANGE}`, "iu");
+const FLAG_AFTER = /\s*(?:(?<=\s)(?:HH?|LL?|НН?|ВВ?|[Hh]igh|HIGH|[Ll]ow|LOW|[Вв]ище|[Нн]ижче)|\*+|[↑↓▲▼]+|\((?:[HLНВ]{1,2}|\*+|[↑↓]+)\))$/u;
 /** "10-15", "0-1 в п/з": a count, or a range. */
 const COUNT_RE = new RegExp(String.raw`^(\d+\s*[-–—]\s*\d+)\s*(${FIELD})?$`, "iu");
 const FIELD_RE = new RegExp(String.raw`^${FIELD}$`, "iu");
@@ -93,6 +96,11 @@ const ONE_CELL_RE = new RegExp(
   String.raw`^(.*?\p{L}.*?)\s+([<>]?\s*${NUM})${FLAG}\s+(${UNIT_START}\S*)\s+\(?(${RANGE})\)?.*$`,
   "iu",
 );
+
+/** The same for counts and words: "Еритроцити 8 - 10 в п/з 0 - 2", "Нітрити негативно негативно". */
+const ONE_COUNT_RE = new RegExp(String.raw`^(.*?\p{L}.*?)\s+(\d+\s*[-–—]\s*\d+)\s*(${FIELD})\s+\(?(${RANGE})\)?$`, "iu");
+const ONE_WORDS_RE = new RegExp(String.raw`^(.*?\p{L}.*?)\s+(${WORDS})\s+(${WORDS})$`, "iu");
+const NUMBER_AND_RANGE = new RegExp(String.raw`\p{L}.*\s(?:${NUM}|${RANGE})(?!\p{L}).*\s\(?${RANGE}`, "iu");
 
 const NOT_A_MARKER =
   /дата|date|час\b|time|тел\.|phone|адрес|address|вік\b|\bage\b|народж|birth|стор\.|page|пацієнт|patient|лікар|doctor|замовл|order|код\b|штрих|barcode|№|result|результат|показник|дослідження/i;
@@ -120,8 +128,9 @@ function readRow(given: string[]): Omit<ReportRow, "section"> | null {
   /** Something in the row may be the result but wasn't understood: then a lone "< 500" is the range, not the result. */
   let missed = false;
   if (cells.length === 1) {
-    const m = ONE_CELL_RE.exec(cells[0]);
-    if (!m) return null;
+    const m = ONE_COUNT_RE.exec(cells[0]) ?? ONE_CELL_RE.exec(cells[0]);
+    // "Еритроцити 8 - 10 …" isn't "Еритроцити 8 -" with 10.
+    if (!m || /\d\s*[-–—]$/.test(m[1])) return null;
     cells = [m[1], m[2], m[3], m[4]];
     // "D-димер 1 250 нг/мл": 250 or 1250? "Вітамін B 12 450": 450 or 12450?
     if (/\s\d{1,3}$/.test(m[1]) && /^\d{3}(?!\d)/.test(m[2])) {
@@ -136,6 +145,10 @@ function readRow(given: string[]): Omit<ReportRow, "section"> | null {
   let unit = "";
   let range = "";
   let limit = "";
+  /** Something that wasn't understood stood before the limit. */
+  let missedBefore = false;
+  /** Words after the limit that aren't a known unit. */
+  let strange = false;
   /** The first "10-15" of the row, which may be a count of cells. */
   let count = "";
   let field = false;
@@ -148,9 +161,16 @@ function readRow(given: string[]): Omit<ReportRow, "section"> | null {
       const tail = new RegExp(String.raw`^(\S+(?:\s*\/\s*\S+)?)\s+\(?(${RANGE})\)?`, "i").exec(m[2]);
       unit ||= (tail ? tail[1] : m[2]).trim();
       if (tail) range ||= tail[2];
-    } else if ((m = LIMIT_UNIT_RE.exec(c)) && !limit && !value && !range) {
-      limit = m[1];
-      unit ||= m[2];
+    } else if (!limit && !value && !range && (m = LIMIT_TEXT_RE.exec(c)) && !HAS_RANGE.test(m[3])) {
+      limit = `${/^м/i.test(m[1]) ? "< " : /^б/i.test(m[1]) ? "> " : ""}${/^\p{L}/u.test(m[1]) ? m[2] : c.slice(0, c.indexOf(m[2]) + m[2].length)}`;
+      missedBefore = missed;
+      const rest = m[3].replace(FLAG_AFTER, "").trim();
+      if (rest && looksLikeUnit(rest)) unit ||= rest;
+      else if (rest) {
+        // "> 250 COI": a unit nobody lists, or words about a range.
+        unit ||= rest.length <= 20 ? rest : "";
+        strange = true;
+      }
     } else if (LIMIT_RE.test(c)) {
       // "<5.0" is a result or a range; decided below by what else is in the row.
       if (!limit) limit = c;
@@ -173,7 +193,10 @@ function readRow(given: string[]): Omit<ReportRow, "section"> | null {
       else if (!value) value = c;
       else range ||= c;
     } else if ((m = RANGE_RE.exec(c)) && !value && count && range === count) {
-      [value, range] = [count, m[1]];
+      // What is normal starts at nothing: "0-5 | в п/з | 10-15" may be the range before the result.
+      if (/^\(?\s*\d/.test(c) && !/^\(?\s*0/.test(c)) missed = true;
+      else if (!missed) [value, range] = [count, m[1]];
+      else range = m[1];
     } else if (m) {
       range ||= m[1];
       if (!unit && m[2] && looksLikeUnit(m[2])) unit = m[2];
@@ -185,7 +208,8 @@ function readRow(given: string[]): Omit<ReportRow, "section"> | null {
       if (field) [value, range] = [count, limit];
       else missed = true;
     } else if (value) range ||= limit;
-    else if (!missed) value = limit;
+    // Of two limits the first is the result.
+    else if (!missedBefore && (range || !(missed || strange))) value = limit;
     else range ||= limit;
   }
   // Shown without a value, for the person to fill in from the paper.
@@ -202,11 +226,12 @@ const NOT_TEST_DATE = /народж|birth|д\.\s?н\.|dob|дійсн|valid/i;
 
 function findDate(lines: Line[], today: Date): Date | null {
   let best: { date: Date; score: number } | null = null;
+  const monthFirst = isMonthFirst(lines.flatMap((l) => l.cells.flatMap((c) => c.text.match(DATE_RE) ?? [])));
   lines.forEach((l, i) => {
     const text = l.cells.map((c) => c.text).join("  ");
     let from = 0;
     for (const m of text.matchAll(DATE_RE)) {
-      const date = parseDateText(m[1]);
+      const date = parseDateText(monthFirst ? dayBeforeMonth(m[1]) : m[1]);
       // The label is before the date on its line, or alone on the line above.
       let label = text.slice(from, m.index);
       if (!/\p{L}/u.test(label) && i > 0) label = lines[i - 1].cells.map((c) => c.text).join(" ");
@@ -222,6 +247,7 @@ function findDate(lines: Line[], today: Date): Date | null {
 /** A name and, beside it, a number or a word that results are written in. */
 function looksLikeResult(cells: string[]): boolean {
   const name = cells[0];
+  if (cells.length === 1) return name.length <= 80 && (NUMBER_AND_RANGE.test(name) || ONE_WORDS_RE.test(name)) && !DATE_TEXT.test(name) && !NOT_A_MARKER.test(name);
   if (cells.length < 2 || cells.length > 7 || (name.match(/\p{L}/gu) ?? []).length < 2 || name.length > 90 || NOT_A_MARKER.test(name)) return false;
   const rest = cells.slice(1);
   return rest.some((c) => WORD_RE.test(c) || /^[<>≤≥]?=?\s*\d/.test(c)) && !rest.some((c) => DATE_TEXT.test(c) || NOT_A_MARKER.test(c));

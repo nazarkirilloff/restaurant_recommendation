@@ -52,3 +52,19 @@ export function decimalsOf(text: string): number {
   const m = /[.,](\d+)/.exec(text);
   return m ? m[1].length : 0;
 }
+
+const SLASHED = /(?<![\d/])(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})(?![\d/])/;
+/** "2/10/2025" → "10/2/2025" */
+export const dayBeforeMonth = (text: string) => text.replace(SLASHED, "$2/$1/$3");
+/**
+ * Whether dates with slashes are written month first: "1/25/2025" can't be anything
+ * else; nor, for days already measured (`past`), can one that hasn't come yet.
+ */
+export function isMonthFirst(texts: string[], past: string[] = []): boolean {
+  const all = texts.map((s) => SLASHED.exec(s)).filter((m) => m !== null);
+  if (!all.length || all.some((m) => Number(m[1]) > 12)) return false;
+  if (all.some((m) => Number(m[2]) > 12)) return true;
+  const future = (s: string) => +(parseDateText(s) ?? 0) > Date.now() + 864e5;
+  const days = past.flatMap((s) => SLASHED.exec(s)?.[0] ?? []);
+  return days.some(future) && !days.some((d) => future(dayBeforeMonth(d)));
+}

@@ -4,8 +4,9 @@
 // a target "<70 mg/dL" beside "<3.0 mmol/L", and "1,100" can mean 1100 or 1.1.
 // What can't be brought together gets no verdict, never a guess.
 import type { CellValue, Marker, Measurement, ParsedWorkbook, Reading, ReferenceRange } from "../types";
-import { rangeUnit } from "./parseReferenceRange";
-import { apart, MARK_AFTER_UNIT, parseValue } from "./parseValue";
+import { alternatives } from "./person";
+import { isNumericRange, parseReferenceRange, rangeUnit } from "./parseReferenceRange";
+import { apart, joinThousands, MARK_AFTER_UNIT, parseValue } from "./parseValue";
 import { conversionFactor, otherUnit, parseUnit } from "./unitMath";
 
 /** A unit the portal can compute with, so that a mismatch is a fact and not a spelling. */
@@ -22,7 +23,7 @@ export const four = (n: number) => Number(n.toPrecision(4));
 const WITH_UNIT = /^((?:<=|>=|[<>≤≥])?\s*[+-]?\d+(?:[.,]\d+)?)\s*([^\d\s()].*)$/;
 /** "0.9 mg/dL" → ["0.9", "mg/dL"]; null for anything without a unit: "5.6 high". */
 export function ownUnit(raw: string): [number: string, unit: string] | null {
-  const m = WITH_UNIT.exec(apart(raw.trim()).replace(MARK_AFTER_UNIT, ""));
+  const m = WITH_UNIT.exec(joinThousands(apart(raw.replace(/\s+/g, " ").trim()).replace(MARK_AFTER_UNIT, "")));
   // Not "15-20 в п/з".
   if (!m || /^[-–—]/.test(m[2])) return null;
   return (knownUnit(m[2]) || /\p{L}\/\p{L}/u.test(m[2])) ? [m[1], m[2]] : null;
@@ -203,28 +204,57 @@ export function withCommas(wb: ParsedWorkbook): ParsedWorkbook {
   };
 }
 
-/** The same workbook with "1,100" written as 1100 or 1.100 where it's known which: for a file that others will read. */
+/**
+ * The same workbook with "1,100" written as 1100 or 1.100, for a file that others will read.
+ * Each number is decided as on the screen; one that isn't decided there stays as it is, with
+ * a question mark if its new neighbours would make it look clear.
+ */
 export function plainNumbers(before: ParsedWorkbook): ParsedWorkbook {
   const wb = withCommas(before);
-  const plain = (s: string, by: Reading | undefined) => (by ? s.replace(GROUPS, by === "grouping" ? "$1$2" : "$1.$2") : s);
-  return {
-    ...wb,
-    data: wb.data.map((s) => ({
+  const sides = ["standard", "biohacker"] as const;
+  const written = (text: string, by: "decimal" | "grouping") => text.replace(GROUPS, by === "grouping" ? "$1$2" : "$1.$2");
+  const seenIn = (m: Marker) => m.measurements.flatMap((x) => (x.value.kind === "number" && !GROUP.test(x.raw) ? [x.value.numeric] : []));
+  const known = (r: ReferenceRange) => isNumericRange(r) && !("grouped" in r && r.grouped);
+  const rangeText = (text: string, reading: Reading, seen: number[]) =>
+    text.search(GROUPS) < 0 ? text : alternatives(text).map((one) => {
+      const parsed = parseReferenceRange(one);
+      if (one.search(GROUPS) < 0 || !isNumericRange(parsed)) return one;
+      const r = plainRange(parsed, reading, seen);
+      return known(r) ? written(one, ("high" in r ? r.high : "low" in r ? r.low : 0) >= 1000 ? "grouping" : "decimal") : one;
+    }).join("; ");
+  const each = (book: ParsedWorkbook, change: (m: Marker) => { standard: string; biohacker: string; results: string[] }): ParsedWorkbook => ({
+    ...book,
+    data: book.data.map((s) => ({
       ...s,
       markers: s.markers.map((m) => {
-        const [standard, biohacker] = (["standard", "biohacker"] as const).map((side) => plain(sourceOf(m, side), m.comma?.[side]));
-        const same = standard === sourceOf(m, "standard") && biohacker === sourceOf(m, "biohacker");
-        return {
-          ...m,
-          ...(!same && { source: { standard, biohacker } }),
-          measurements: m.measurements.map((x) => {
-            const raw = doubtful(x.raw) ? plain(x.raw, x.comma) : x.raw;
-            return raw === x.raw ? x : { ...x, raw, value: parseValue(raw) };
-          }),
-        };
+        const { results, ...source } = change(m);
+        const same = sides.every((side) => source[side] === sourceOf(m, side));
+        return { ...m, ...(!same && { source, standard: parseReferenceRange(alternatives(source.standard)[0]) }), measurements: m.measurements.map((x, i) => (results[i] === x.raw ? x : { ...x, raw: results[i], value: parseValue(results[i]) })) };
       }),
     })),
+  });
+  const none: Comma = { ranges: null, results: null };
+  /** What a doubtful result is by `comma` and its own note, or null. */
+  const decided = (m: Marker, x: Measurement, comma: Comma, ranges: Reading) => {
+    const range = plainRange(m.standard, ranges, seenIn(m));
+    return plainValue(x, comma, factorBetween(ownUnit(x.raw)?.[1], rangeUnit(range), m.nameEn) === 1 ? range : undefined);
   };
+  const plain = each(wb, (m) => ({
+    standard: rangeText(sourceOf(m, "standard"), m.comma?.standard ?? null, seenIn(m)),
+    biohacker: rangeText(sourceOf(m, "biohacker"), m.comma?.biohacker ?? null, seenIn(m)),
+    results: m.measurements.map((x) => {
+      const n = doubtful(x.raw) ? decided(m, x, none, m.comma?.standard ?? null) : null;
+      return !n ? x.raw : n.raw === x.raw ? written(x.raw, "decimal") : n.raw;
+    }),
+  }));
+  // How the finished file will be read.
+  const comma = commaOf(plain);
+  const unsure = (m: Marker, text: string) => (rangeText(text, comma.ranges, seenIn(m)) === text ? text : `? ${text}`);
+  return each(plain, (m) => ({
+    standard: unsure(m, sourceOf(m, "standard")),
+    biohacker: unsure(m, sourceOf(m, "biohacker")),
+    results: m.measurements.map((x) => (doubtful(x.raw) && decided(m, { ...x, comma: undefined }, comma, comma.ranges) ? `${x.raw} ?` : x.raw)),
+  }));
 }
 
 export function comparableMarker(m: Marker, comma: Comma = { ranges: null, results: null }): Marker {
@@ -243,7 +273,8 @@ export function comparableMarker(m: Marker, comma: Comma = { ranges: null, resul
     const own = ownUnit(x.raw)?.[1];
     let plain = plainValue(x, comma, factorBetween(own, rangeUnit(standard), m.nameEn) === 1 ? standard : undefined);
     // "45%" beside "0.40–0.50".
-    const share = own === "%" && !rangeUnit(standard) && "high" in standard && standard.high < 1.5 && standard.high !== 1;
+    const top = "high" in standard ? standard.high : "low" in standard ? standard.low : 1;
+    const share = own === "%" && !rangeUnit(standard) && top < 1;
     if (plain && doubtful(plain.raw)) plain = { ...plain, raw: plain.raw.replace(",", ".") };
     return plain && !share ? inUnit(plain, unit, m.nameEn) : { ...x, value: { kind: "qualitative" as const, text: x.raw } };
   });

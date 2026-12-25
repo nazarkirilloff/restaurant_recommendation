@@ -48,6 +48,10 @@ await suite("offline", async ({ check, browser }) => {
     for (const s of ["Markers", "Trends", "Report", "Cabinet"]) await a.go(s);
     await page.getByRole("button", { name: "Create a cabinet" }).waitFor();
     check("offline, the site opens, reads a file and shows every screen", true);
+    await a.open("lab_report_uk.pdf");
+    await page.getByText("The PDF reader couldn't be loaded").waitFor();
+    check("a reader that isn't kept yet is said to be missing, not the file broken", true);
+    await page.keyboard.press("Escape");
     check("only the site's own files are kept", (await cached()).every((x) => x === "/" || x === "/icon.svg" || x.startsWith("/assets/")), (await cached()).join());
 
     // A broken or hijacked answer doesn't replace the copy.

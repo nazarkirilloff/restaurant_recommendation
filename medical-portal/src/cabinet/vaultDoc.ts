@@ -58,7 +58,7 @@ interface EventData {
 }
 
 export interface VaultDoc {
-  v: 1;
+  v: 2;
   /** Keys of the first three: the person. Apart, so that a new name and a new birth year both survive a merge. */
   people: Items<PersonData>;
   facts: Items<FactsData>;
@@ -66,9 +66,10 @@ export interface VaultDoc {
   /** Keys: `${person}/${sheet}/${marker}/${n}`; n tells rows of one name apart. */
   markers: Items<MarkerData>;
   /**
-   * Keys: `${marker key}@${day}#${id}`. The id is made of the text first entered and stays when the
-   * result is corrected. So one file opened on two devices is stored once, different results of one
-   * day never replace each other, and a correction or a deletion always meets the result it is about.
+   * Keys: `${marker key}@${day}#${id}`. The id is made when the result is first entered (see
+   * `identified`) and stays when it's corrected. So one file opened on two devices is stored once,
+   * different results of one day never replace each other, and a correction or a deletion always
+   * meets the result it is about.
    */
   results: Items<ResultData>;
   /** Keys: `${person}/${id}`. */
@@ -78,14 +79,14 @@ export interface VaultDoc {
 }
 const TABLES = ["people", "facts", "files", "markers", "results", "events", "notes"] as const;
 
-export const emptyDoc = (): VaultDoc => ({ v: 1, people: {}, facts: {}, files: {}, markers: {}, results: {}, events: {}, notes: {} });
+export const emptyDoc = (): VaultDoc => ({ v: 2, people: {}, facts: {}, files: {}, markers: {}, results: {}, events: {}, notes: {} });
 
 const live = <T,>(i: Item<T> | undefined): i is Stamp & T => !!i && !("x" in i);
 const isRecord = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
 
 /** Accepts only what this version writes; a newer format must not be half-read and then overwritten. */
 export function readDoc(x: unknown): VaultDoc | null {
-  if (!isRecord(x) || x.v !== 1) return null;
+  if (!isRecord(x) || x.v !== 2) return null;
   for (const t of TABLES) {
     const table = x[t];
     if (!isRecord(table) || !Object.values(table).every((i) => isRecord(i) && typeof i.u === "number")) return null;
@@ -138,26 +139,52 @@ export const profiles = (doc: VaultDoc): Profile[] =>
   Object.entries(doc.people).flatMap(([id, p]) => (live(p) ? [{ id, name: p.name }] : [])).sort((a, b) => (a.id < b.id ? -1 : 1));
 
 // --- workbook ⇄ items ------------------------------------------------------------
+const isApart = (m: Marker) => !!m.apart && m.standard.kind === "none" && m.biohacker.kind === "none";
 function markerIds(person: string, sheet: DataSheet): string[] {
   const seen = new Map<string, number>();
   return sheet.markers.map((m) => {
     const base = `${person}/${sheet.name}/${markerKey(m.nameEn || m.nameUa)}`;
     const n = seen.get(base) ?? 0;
+    // Shown apart from the marker above it, but kept with it.
+    if (isApart(m) && n > 0) return `${base}/${n - 1}`;
     seen.set(base, n + 1);
     return `${base}/${n}`;
   });
 }
-/** Ids of a marker's results, in their order: the stored ones, and new ones made of the text. */
-function resultIds(list: Measurement[]): string[] {
-  const taken = new Set(list.flatMap((x) => (x.id === undefined ? [] : [`${isoDay(x.date)}#${x.id}`])));
-  return list.map((x) => {
-    const at = `${isoDay(x.date)}#`;
-    if (x.id !== undefined) return at + x.id;
+/**
+ * Gives every new result its lasting id: its text and a mark of everything that came with it for
+ * that day. One file opened on two devices gives the same ids, so it's stored once. "Negative" in
+ * two different files gives different ones, so deleting one file's day leaves the other's results.
+ * `salt` tells apart what was typed by hand at different times.
+ */
+export function identified(wb: ParsedWorkbook, salt = ""): ParsedWorkbook {
+  const days = new Map<string, string[]>();
+  for (const s of wb.data) {
+    for (const m of s.markers) {
+      for (const x of m.measurements) {
+        if (x.id !== undefined) continue;
+        const d = isoDay(x.date);
+        days.set(d, [...(days.get(d) ?? []), `${markerKey(m.nameEn || m.nameUa)} ${x.raw}`]);
+      }
+    }
+  }
+  if (!days.size) return wb;
+  const marks = new Map([...days].map(([d, all]) => [d, hash(`${salt} ${all.sort().join("\n")}`)]));
+  const id = (x: Measurement) => {
     const text = x.raw.replace(/\s+/g, " ").trim();
-    const id = at + (/^[\p{L}\d.,<>≤≥+ -]{1,24}$/u.test(text) ? text : `*${hash(text)}`);
-    let free = id;
-    for (let n = 1; taken.has(free); n++) free = `${id}~${n}`;
-    taken.add(free);
+    return `${/^[\p{L}\d.,<>≤≥+ -]{1,24}$/u.test(text) ? text : `*${hash(text)}`}.${marks.get(isoDay(x.date))}`;
+  };
+  return { ...wb, data: wb.data.map((s) => ({ ...s, markers: s.markers.map((m) => ({ ...m, measurements: m.measurements.map((x) => (x.id === undefined ? { ...x, id: id(x) } : x)) })) })) };
+}
+/** Where a marker's results are kept, in their order: `${day}#${id}`, each once. */
+function resultIds(list: Measurement[]): string[] {
+  const all = new Set(list.map((x) => `${isoDay(x.date)}#${x.id}`));
+  const used = new Set<string>();
+  return list.map((x) => {
+    const own = `${isoDay(x.date)}#${x.id}`;
+    let free = own;
+    for (let n = 1; used.has(free) || (free !== own && all.has(free)); n++) free = `${own}~${n}`;
+    used.add(free);
     return free;
   });
 }
@@ -177,8 +204,8 @@ function hash(text: string): string {
 const RESULT_KEY = /^(.*)@(\d{4}-\d\d-\d\d)#([^@]*)$/s;
 const eventId = (person: string, e: HealthEvent) => `${person}/${isoDay(e.date)} ${e.text}`;
 
-function itemsOf(id: string, name: string, given: ParsedWorkbook) {
-  const wb = withCommas(given);
+function itemsOf(id: string, name: string, given: ParsedWorkbook, now: number) {
+  const wb = identified(withCommas(given), String(now));
   const facts: FactsData = {};
   if (wb.person.sex) facts.sex = wb.person.sex;
   if (wb.person.birthYear) facts.birthYear = wb.person.birthYear;
@@ -192,7 +219,9 @@ function itemsOf(id: string, name: string, given: ParsedWorkbook) {
   };
   for (const s of wb.data) {
     const ids = markerIds(id, s);
-    s.markers.forEach((m, o) => {
+    let o = 0;
+    s.markers.forEach((m, at) => {
+      const key = ids[at];
       const data: MarkerData = {
         sheet: s.name,
         en: m.nameEn,
@@ -200,14 +229,15 @@ function itemsOf(id: string, name: string, given: ParsedWorkbook) {
         cat: m.category,
         std: m.source?.standard ?? m.standard.raw,
         bio: m.source?.biohacker ?? m.biohacker.raw,
-        o,
+        o: o++,
         ...(m.comma?.standard !== undefined && { qs: m.comma.standard }),
         ...(m.comma?.biohacker !== undefined && { qb: m.comma.biohacker }),
       };
-      want.markers[ids[o]] = data;
+      if (Object.hasOwn(want.markers, key)) o--;
+      else want.markers[key] = data;
       const own = resultIds(m.measurements);
       m.measurements.forEach((x, i) => {
-        want.results[`${ids[o]}@${own[i]}`] = { r: x.raw, n: unitOf(m) ?? "", ...(x.comma !== undefined && doubtful(x.raw) && { q: x.comma }) } satisfies Omit<ResultData, "c">;
+        want.results[`${key}@${own[i]}`] = { r: x.raw, n: unitOf(m) ?? "", ...(x.comma !== undefined && doubtful(x.raw) && { q: x.comma }) } satisfies Omit<ResultData, "c">;
       });
     });
   }
@@ -223,7 +253,7 @@ const belongs = (key: string, person: string) => key === person || key.startsWit
 
 /** The document after one person's workbook became `wb` (null: the person was removed). */
 export function putWorkbook(doc: VaultDoc, id: string, name: string, wb: ParsedWorkbook | null, now = Date.now()): VaultDoc {
-  const want = wb && itemsOf(id, name, wb);
+  const want = wb && itemsOf(id, name, wb, now);
   const out = { ...doc };
   for (const t of TABLES) {
     if (t === "notes") continue;
@@ -243,7 +273,9 @@ export function putWorkbook(doc: VaultDoc, id: string, name: string, wb: ParsedW
       const full = t === "results" ? { ...data, c: was?.c ?? now + nth++ } : data;
       if (old && !("x" in old) && canonical({ ...full, u: 0 }) === canonical({ ...old, u: 0 })) continue;
       // Later than what it replaces, even if this device's clock is behind.
-      next[k] = { ...full, u: Math.max(now, (old?.u ?? 0) + 1) };
+      // The marker's unit became known: that must not beat a correction made elsewhere meanwhile.
+      const unitOnly = was && !was.n && canonical({ ...was, n: "" }) === canonical({ ...full, n: "", u: was.u });
+      next[k] = { ...full, u: unitOnly ? was.u + 1 : Math.max(now, (old?.u ?? 0) + 1) };
     }
     const twins = new Set(t === "results" ? Object.entries(target).map(([k, r]) => twin(k, r as ResultData)) : []);
     for (const [k, old] of Object.entries(have)) {
@@ -310,7 +342,7 @@ export function getWorkbook(doc: VaultDoc, id: string): ParsedWorkbook | null {
     if (!sheets.has(m.sheet)) sheets.set(m.sheet, []);
     sheets.get(m.sheet)!.push({ o: m.o, k, m: marker });
     // Entered without a unit, while another device gave the test a range in some unit: apart and without a verdict.
-    if (strange.length) sheets.get(m.sheet)!.push({ o: m.o, k: `${k}~`, m: { ...marker, ...NO_RANGE, measurements: strange } });
+    if (strange.length) sheets.get(m.sheet)!.push({ o: m.o, k: `${k}~`, m: { ...marker, ...NO_RANGE, apart: true, measurements: strange } });
   }
   const data = [...sheets].map(([name, rows]): DataSheet => {
     const markers = rows.sort((a, b) => a.o - b.o || (a.k < b.k ? -1 : 1)).map((r) => r.m);
@@ -413,7 +445,7 @@ export function combine(before: ParsedWorkbook, added: ParsedWorkbook, prefer: "
       const results = [...mine.map((x) => (instead.has(x) ? { ...instead.get(x)!, ...(x.id !== undefined && { id: x.id }) } : x)), ...fresh];
       const comma = { ...(std.comma?.standard !== undefined && { standard: std.comma.standard }), ...(bio.comma?.biohacker !== undefined && { biohacker: bio.comma.biohacker }) };
       const source = { ...(std.source?.standard && { standard: std.source.standard }), ...(bio.source?.biohacker && { biohacker: bio.source.biohacker }) };
-      const { source: _, comma: __, ...rest } = o;
+      const { source: _, comma: __, apart: ___, ...rest } = o;
       markers[at] = {
         ...rest,
         nameUa: o.nameUa || m.nameUa,
@@ -433,10 +465,23 @@ export function combine(before: ParsedWorkbook, added: ParsedWorkbook, prefer: "
       categories: [...new Set(s.markers.map((m) => m.category))],
       dates: [...new Map(s.markers.flatMap((m) => m.measurements.map((x) => [+x.date, x.date] as const))).values()].sort((a, b) => +a - +b),
     })),
-    info: [...old.info, ...add.info.filter((x) => !old.info.some((y) => y.name === x.name && y.lines.join("\n") === x.lines.join("\n")))],
+    info: joinInfo(old.info, add.info),
     events: [...events.values()].sort((a, b) => +a.date - +b.date),
     person: { ...add.person, ...old.person },
   };
+}
+/** The other sheets of both files; a newer version of a sheet takes the place of the older one. */
+function joinInfo(old: InfoSheet[], add: InfoSheet[]): InfoSheet[] {
+  const out = [...old];
+  const name = (s: InfoSheet) => s.name.replace(/ \(\d+\)$/, "").toLowerCase();
+  for (const x of add) {
+    if (out.some((y) => name(y) === name(x) && y.lines.join("\n") === x.lines.join("\n"))) continue;
+    const lines = new Set(x.lines);
+    const at = out.findIndex((y) => name(y) === name(x) && y.lines.filter((l) => lines.has(l)).length * 2 >= Math.min(y.lines.length, x.lines.length));
+    if (at < 0) out.push(x);
+    else out[at] = { ...x, name: out[at].name };
+  }
+  return out;
 }
 /** Whether two workbooks would be saved as the same thing. */
 export const sameWorkbook = (a: ParsedWorkbook, b: ParsedWorkbook) => sameDoc(...([a, b].map((wb) => putWorkbook(emptyDoc(), "p", "", anonymous(wb), 1)) as [VaultDoc, VaultDoc]));

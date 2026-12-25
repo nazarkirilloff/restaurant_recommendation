@@ -24,6 +24,9 @@ export function restorePower(text: string, unitOnly = false): string {
 /** "250 109/л", "250 10^9/L" → "250 ×10^9/L": the unit no longer runs into the number. */
 export const apart = (text: string) => restorePower(text).replace(/^((?:[<>≤≥]=?\s*)?[+-]?\d+(?:[.,]\d+)?)\s*(?:[x×х*]\s?)?(?=10(?:\^\d|[⁰¹²³⁴-⁹]))/iu, "$1 ×");
 
+/** "6 500" → "6500" */
+export const joinThousands = (text: string) => text.replace(/^([<>≤≥]?=?\s*[1-9]\d{0,2})((?: \d{3})+)(?=$|\s*[^\d\s.,]|[.,]\d+$)/, (_, a: string, b: string) => a + b.replace(/ /g, ""));
+
 // Placeholders labs and people use for "not measured".
 const NOT_DONE = /^(?:-+|—|–|n\/?a|не проводилось|не досліджувалось|не визначалось)$/i;
 
@@ -51,13 +54,11 @@ export function parseValue(cell: unknown): CellValue {
   const text = String(cell).replace(/\s+/g, " ").trim();
   if (text === "" || NOT_DONE.test(text)) return { kind: "empty" };
 
-  const plain = apart(text)
+  const plain = joinThousands(apart(text)
     .replace(/\u2212/g, "-")
     .replace(/^(?:[↑↓▲▼]|\*+)\s*(?=[<>≤≥\d])/, "")
     .replace(MARK_RE, "$1")
-    .replace(/^[^\p{L}]*\d.*$/su, (s) => (/^[<>≤≥=]*\s*\d/.test(s) ? s.replace(MARK_AFTER_UNIT, "") : s))
-    // "1 234"
-    .replace(/^([<>≤≥]?=?\s*[1-9]\d{0,2})((?: \d{3})+)(?=$|\s*[^\d\s.,]|[.,]\d+$)/, (_, a: string, b: string) => a + b.replace(/ /g, ""));
+    .replace(/^[^\p{L}]*\d.*$/su, (s) => (/^[<>≤≥=]*\s*\d/.test(s) ? s.replace(MARK_AFTER_UNIT, "") : s)));
   if (plain !== text) return { ...parseValue(plain), text } as CellValue;
 
   let m = OPERATOR_RE.exec(text);

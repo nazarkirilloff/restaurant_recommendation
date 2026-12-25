@@ -1,7 +1,7 @@
 import * as XLSX from "xlsx";
 import type { DataSheet, HealthEvent, InfoSheet, Person, Marker, Measurement, ParseResult, ReferenceRange } from "../types";
 import { isoDay } from "./dates";
-import { localDate, parseDateText } from "./format";
+import { dayBeforeMonth, isMonthFirst, localDate, parseDateText } from "./format";
 import { alternatives } from "./person";
 import { parseValue, restorePower } from "./parseValue";
 import { isNumericRange, parseReferenceRange, rangeUnit } from "./parseReferenceRange";
@@ -58,14 +58,29 @@ function resultText(cell: Cell | undefined, range: ReferenceRange, unit: string 
   if (Number(shown) === cell.v) return shown;
   // A percent cell holds 0.057 and shows 5.7%; which one is meant, the range tells. `0"%"` only draws the sign.
   const isPercent = /%/.test(typeof cell.z === "string" ? cell.z.replace(/"[^"]*"|\\./g, "") : shown);
-  const top = "high" in range ? range.high : "low" in range ? range.low : Infinity;
-  const low = "low" in range ? range.low : 0;
-  // "0–1" is percent, "0–0.05" and "0.40–0.50" are shares.
-  const percent = isPercent && (unit === undefined ? top > 1.5 || top === 1 || /%/.test(name) : /%/.test(unit)) && !(unit === undefined && low > 0 && cell.v >= low / 2 && cell.v <= top * 2 && top <= 1.5);
-  const n = percent ? cell.v * 100 : cell.v;
+  const meant = isPercent ? (unit === undefined ? percentOrShare(cell.v, range, name) : /%/.test(unit) ? "percent" : "share") : "share";
+  // Nobody can tell: with its sign it's shown, but not judged.
+  if (!meant) return `${cleanNumber(cell.v * 100)}%`;
+  const n = meant === "percent" ? cell.v * 100 : cell.v;
   // Results of formulas (1.6666666666666667) don't need more than six digits.
   const digits = Math.abs(n) >= 1e6 || String(n).length < 9 ? 12 : 6;
   return cleanNumber(Number(n.toPrecision(digits)));
+}
+
+/** Whether the range beside a percent cell is written in percent ("0–1", "40–50") or in shares ("0–0.05", "0.40–0.50"). */
+function percentOrShare(v: number, range: ReferenceRange, name: string): "percent" | "share" | null {
+  const top = "high" in range ? range.high : "low" in range ? range.low : Infinity;
+  if (top >= 1) return "percent";
+  const low = "low" in range ? range.low : 0;
+  if (low > 0) {
+    // The two readings are a hundred times apart: the right one is near the range.
+    const away = (n: number) => Math.abs(Math.log(n < low ? low / n : n > top ? n / top : 1));
+    const [share, percent] = [away(v), away(v * 100)];
+    return Math.abs(share - percent) < Math.log(3) ? null : share < percent ? "share" : "percent";
+  }
+  // "0–0.01" and "<0.06" beside 0.5% and 5.5%; "0–0.5" may be either.
+  if (top < 0.2 && v * 100 > top * 10) return "share";
+  return /%/.test(name) ? "percent" : null;
 }
 
 /** "5.6" typed into Excel can turn into the 5th of June: the result is gone. */
@@ -90,25 +105,18 @@ function headerDate(cell: Cell | undefined, since1904 = false, monthFirst = fals
   if (cell.v instanceof Date) {
     return localDate(cell.v.getFullYear(), cell.v.getMonth() + 1, cell.v.getDate());
   }
-  return parseDateText(monthFirst ? String(cell.v).trim().replace(US_DATE, "$2/$1/$3") : String(cell.v));
+  return parseDateText(monthFirst ? dayBeforeMonth(String(cell.v)) : String(cell.v));
 }
-const US_DATE = /^(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})$/;
 
-/** Whether the headings of a row are written month first: "1/25/2025" can't be anything else, nor can a day that hasn't come yet. */
-function isMonthFirst(texts: string[]): boolean {
-  const all = texts.map((s) => US_DATE.exec(s.trim())).filter((m) => m !== null);
-  if (!all.length || all.some((m) => Number(m[1]) > 12)) return false;
-  if (all.some((m) => Number(m[2]) > 12)) return true;
-  const future = (s: string) => +(parseDateText(s) ?? 0) > Date.now() + 864e5;
-  return all.some((m) => future(m[0])) && !all.some((m) => future(m[0].replace(US_DATE, "$2/$1/$3")));
-}
-/** Headings that hold a date but no results: "Коментар 11.03.2025", "Зміна з 11.03.2024". */
-const NOT_RESULTS = /комент|приміт|comment|note|зміна|різниц|change|diff|delta|Δ|(?<!\p{L})(?:од|units?|норма|реф|ref|range|статус|status|flag|метод|method)(?!\p{L})/iu;
+/** Words of columns that may hold something else than results: "Коментар 11.03.2025", "11.03.2025 (зміна дози)". */
+const MAYBE_NOT = String.raw`(?:комент|приміт|comment|note|зміна|різниц|change|diff|delta|Δ|(?:од|units?|норма|реф|ref|range|статус|status|flag|метод|method)(?!\p{L}))`;
+const NOT_RESULTS = new RegExp(`(?<!\\p{L})${MAYBE_NOT}`, "iu");
+const STARTS_SO = new RegExp(`^[^\\p{L}\\d]*${MAYBE_NOT}`, "iu");
 
 /** "11.03.2025 Synevo", "Synevo, 11.03.2025": a date with a word beside it. */
-function dateInside(text: string): Date | null {
+function dateInside(text: string, monthFirst: boolean): Date | null {
   const found = [...text.matchAll(/(?<![\d.,/-])(\d{4}[-./]\d{1,2}[-./]\d{1,2}|\d{1,2}[-./]\d{1,2}[-./]\d{4})(?![\d/-]|\.\d)/g)];
-  return found.length === 1 && text.length <= 60 ? parseDateText(found[0][1]) : null;
+  return found.length === 1 && text.length <= 60 ? parseDateText(monthFirst ? dayBeforeMonth(found[0][1]) : found[0][1]) : null;
 }
 
 interface Layout {
@@ -116,45 +124,130 @@ interface Layout {
   columns: Partial<Record<Role, number>>;
   dateColumns: { col: number; date: Date }[];
   /** Columns whose heading looks like a date but isn't one that can be read. */
-  odd: { col: number; title: string }[];
+  odd: { col: number; title: string; /** Worth telling about even if it holds words only. */ anything?: boolean }[];
 }
 
-function detectLayout(ws: XLSX.WorkSheet, range: XLSX.Range, since1904: boolean, from = range.s.r, to = Math.min(range.e.r, from + MAX_HEADER_SCAN)): Layout | null {
-  for (let r = from; r <= to; r++) {
-    const titles: string[] = [];
-    for (let c = range.s.c; c <= range.e.c; c++) {
-      const cell = cellAt(ws, r, c);
-      if (typeof cell?.v === "string") titles.push(cell.v);
-    }
-    const monthFirst = isMonthFirst(titles);
-    const columns: Partial<Record<Role, number>> = {};
-    const dateColumns: Layout["dateColumns"] = [];
-    const odd: Layout["odd"] = [];
-    for (let c = range.s.c; c <= range.e.c; c++) {
-      const cell = cellAt(ws, r, c);
-      const date = headerDate(cell, since1904, monthFirst);
-      if (date) {
-        dateColumns.push({ col: c, date });
-        continue;
-      }
-      const text = cellText(cell);
-      if (!text) continue;
-      const role = ROLE_PATTERNS.find(([, re]) => re.test(text))?.[0];
-      if (role) columns[role] ??= c;
-      else {
-        const inside = dateInside(text);
-        if (inside && NOT_RESULTS.test(text)) continue;
-        if (inside) dateColumns.push({ col: c, date: inside });
-        else if (/\d/.test(text)) odd.push({ col: c, title: text });
-      }
-    }
-    // A file with names in Ukrainian only.
-    columns.nameEn ??= columns.nameUa;
-    if (columns.nameEn !== undefined && dateColumns.length > 0) {
-      return { headerRow: r, columns, dateColumns, odd };
+const isNameTitle = (text: string) => ROLE_PATTERNS.some(([role, re]) => role.startsWith("name") && re.test(text));
+
+/** How the file writes dates, and where in it nothing tells. */
+interface Dates {
+  since1904: boolean;
+  monthFirst: boolean;
+}
+
+/** The headings of a row that are texts; `filled` ones have something below. */
+function titlesOf(ws: XLSX.WorkSheet, range: XLSX.Range, r: number): { all: string[]; filled: string[] } {
+  const all: string[] = [];
+  const filled: string[] = [];
+  for (let c = range.s.c; c <= range.e.c; c++) {
+    const cell = cellAt(ws, r, c);
+    if (typeof cell?.v !== "string") continue;
+    all.push(cell.v);
+    if (!cell.v.includes("/")) continue;
+    for (let below = r + 1; below <= range.e.r; below++) {
+      if (!cellText(cellAt(ws, below, c))) continue;
+      filled.push(cell.v);
+      break;
     }
   }
+  return { all, filled };
+}
+
+/** Whether the whole file writes months first: one heading that proves it holds for the others. */
+function fileMonthFirst(wb: XLSX.WorkBook): boolean {
+  const all: string[] = [];
+  const filled: string[] = [];
+  for (const name of wb.SheetNames) {
+    const ws = wb.Sheets[name];
+    if (!ws?.["!ref"]) continue;
+    const range = XLSX.utils.decode_range(ws["!ref"]);
+    for (let r = range.s.r; r <= range.e.r; r++) {
+      let heading = false;
+      for (let c = range.s.c; c <= range.e.c && !heading; c++) heading = isNameTitle(cellText(cellAt(ws, r, c)));
+      if (!heading) continue;
+      const t = titlesOf(ws, range, r);
+      all.push(...t.all);
+      filled.push(...t.filled);
+    }
+  }
+  return isMonthFirst(all, filled);
+}
+
+/** The headings in a row, or null if it isn't a heading of a table. `nameCol`: where names stand if no heading says it. */
+function layoutOf(ws: XLSX.WorkSheet, range: XLSX.Range, dates: Dates, r: number, nameCol?: number): Layout | null {
+  const titles = titlesOf(ws, range, r);
+  const monthFirst = dates.monthFirst || isMonthFirst(titles.all, titles.filled);
+  const columns: Partial<Record<Role, number>> = {};
+  const dateColumns: Layout["dateColumns"] = [];
+  const odd: Layout["odd"] = [];
+  const unsure: { col: number; date: Date; title: string }[] = [];
+  for (let c = range.s.c; c <= range.e.c; c++) {
+    const cell = cellAt(ws, r, c);
+    const date = headerDate(cell, dates.since1904, monthFirst);
+    if (date) {
+      dateColumns.push({ col: c, date });
+      continue;
+    }
+    const text = cellText(cell);
+    if (!text) continue;
+    const role = ROLE_PATTERNS.find(([, re]) => re.test(text))?.[0];
+    if (role) columns[role] ??= c;
+    else {
+      const inside = dateInside(text, monthFirst);
+      if (inside && NOT_RESULTS.test(text)) unsure.push({ col: c, date: inside, title: text });
+      else if (inside) dateColumns.push({ col: c, date: inside });
+      else if (/\d/.test(text)) odd.push({ col: c, title: text });
+    }
+  }
+  // A file with names in Ukrainian only.
+  columns.nameEn ??= columns.nameUa ?? nameCol;
+  if (columns.nameEn === undefined) return null;
+  // "11.03.2025 (зміна дози)" holds results; "Зміна з 11.03.2025", or a second column of the same day, doesn't.
+  const days = new Set(dateColumns.map((d) => +d.date));
+  for (const { col, date, title } of unsure) {
+    const beside = STARTS_SO.test(title) || days.has(+date);
+    if (!beside && mostlyNumbers(ws, range, r, col)) dateColumns.push({ col, date });
+    else odd.push({ col, title, ...(!beside && { anything: true }) });
+  }
+  return dateColumns.length > 0 ? { headerRow: r, columns, dateColumns: dateColumns.sort((a, b) => a.col - b.col), odd } : null;
+}
+function mostlyNumbers(ws: XLSX.WorkSheet, range: XLSX.Range, header: number, col: number): boolean {
+  let numbers = 0;
+  let filled = 0;
+  for (let r = header + 1; r <= range.e.r; r++) {
+    const { kind } = parseValue(cellText(cellAt(ws, r, col)));
+    if (kind === "empty") continue;
+    filled++;
+    if (kind === "number" || kind === "operator") numbers++;
+  }
+  return numbers * 2 >= filled && numbers > 0;
+}
+
+function detectLayout(ws: XLSX.WorkSheet, range: XLSX.Range, dates: Dates): Layout | null {
+  for (let r = range.s.r; r <= Math.min(range.e.r, range.s.r + MAX_HEADER_SCAN); r++) {
+    const found = layoutOf(ws, range, dates, r);
+    if (found) return found;
+  }
   return null;
+}
+
+/** The heading of another table below the first one, with its own dates: perhaps in other columns, or with a group's name instead of "Marker". */
+function nextTable(ws: XLSX.WorkSheet, range: XLSX.Range, dates: Dates, r: number, { columns }: Layout): Layout | null {
+  let named = false;
+  let others = 0;
+  let texts = 0;
+  for (let c = range.s.c; c <= range.e.c; c++) {
+    const cell = cellAt(ws, r, c);
+    const text = cellText(cell);
+    if (!text) continue;
+    if (isNameTitle(text)) named = true;
+    if (c === columns.nameEn) continue;
+    others++;
+    // Dates as text only: a result that Excel turned into a date is one, too.
+    if ((typeof cell?.v === "string" && (headerDate(cell) || headerDate(cell, false, true))) || (c === columns.standard && ROLE_PATTERNS.some(([role, re]) => role === "standard" && re.test(text)))) texts++;
+  }
+  if (named) return layoutOf(ws, range, dates, r);
+  return others > 0 && (texts === others || (columns.standard !== undefined && ROLE_PATTERNS.some(([role, re]) => role === "standard" && re.test(cellText(cellAt(ws, r, columns.standard!)))))) ? layoutOf(ws, range, dates, r, columns.nameEn) : null;
 }
 
 function readInfoSheet(name: string, ws: XLSX.WorkSheet, range: XLSX.Range): InfoSheet {
@@ -174,10 +267,11 @@ function readDataSheet(
   name: string,
   ws: XLSX.WorkSheet,
   range: XLSX.Range,
-  layout: Layout,
+  first: Layout,
   unread: string[],
-  since1904: boolean,
+  dates: Dates,
 ): DataSheet {
+  let layout = first;
   let { columns, dateColumns } = layout;
   const markers: Marker[] = [];
   const categories: string[] = [];
@@ -186,17 +280,28 @@ function readDataSheet(
   const text = (r: number, role: Role) =>
     columns[role] === undefined ? "" : cellText(cellAt(ws, r, columns[role]!));
 
-  for (let r = layout.headerRow + 1; r <= range.e.r; r++) {
-    const nameEn = text(r, "nameEn");
-    if (!nameEn) continue;
-    // Another table below the first one, with its own dates.
-    if (ROLE_PATTERNS.some(([role, re]) => role.startsWith("name") && re.test(nameEn))) {
-      const next = detectLayout(ws, range, since1904, r, r);
-      if (next) {
-        ({ columns, dateColumns } = next);
-        continue;
+  /** Names the columns of a table that weren't read. */
+  const tellOdd = (end: number) => {
+    for (const { col, title, anything } of layout.odd) {
+      for (let r = layout.headerRow + 1; r <= end; r++) {
+        const { kind } = parseValue(cellText(cellAt(ws, r, col)));
+        if (!text(r, "nameEn") || (kind !== "number" && !(anything && kind !== "empty"))) continue;
+        unread.push(`${name}: ${title}`);
+        break;
       }
     }
+  };
+
+  for (let r = first.headerRow + 1; r <= range.e.r; r++) {
+    const next = nextTable(ws, range, dates, r, layout);
+    if (next) {
+      tellOdd(r - 1);
+      layout = next;
+      ({ columns, dateColumns } = next);
+      continue;
+    }
+    const nameEn = text(r, "nameEn");
+    if (!nameEn) continue;
 
     // A cell may list ranges for several groups; the first stands until the
     // portal knows who the results belong to (lib/person.ts).
@@ -260,16 +365,9 @@ function readDataSheet(
     });
   }
 
-  for (const { col, title } of layout.odd) {
-    for (let r = layout.headerRow + 1; r <= range.e.r; r++) {
-      if (!text(r, "nameEn") || parseValue(cellText(cellAt(ws, r, col))).kind !== "number") continue;
-      unread.push(`${name}: ${title}`);
-      break;
-    }
-  }
+  tellOdd(range.e.r);
 
-  const dates = [...usedDates.values()].sort((a, b) => a.getTime() - b.getTime());
-  return { name, markers, categories, dates };
+  return { name, markers, categories, dates: [...usedDates.values()].sort((a, b) => a.getTime() - b.getTime()) };
 }
 
 /** A range without a unit in a file that has a column for units. */
@@ -319,7 +417,7 @@ export function parseWorkbook(wb: XLSX.WorkBook, fileName: string): ParseResult 
   let person: Person = {};
   const unread: string[] = [];
   // Old Excel for Mac counts days from 1904. Numbers does too, but SheetJS has converted those.
-  const since1904 = !/\.numbers$/i.test(fileName) && !!wb.Workbook?.WBProps?.date1904;
+  const dates: Dates = { monthFirst: fileMonthFirst(wb), since1904: !/\.numbers$/i.test(fileName) && !!wb.Workbook?.WBProps?.date1904 };
 
   for (const name of wb.SheetNames) {
     const ws = wb.Sheets[name];
@@ -335,9 +433,9 @@ export function parseWorkbook(wb: XLSX.WorkBook, fileName: string): ParseResult 
       events = found;
       continue;
     }
-    const layout = detectLayout(ws, range, since1904);
+    const layout = detectLayout(ws, range, dates);
     if (layout) {
-      const sheet = readDataSheet(name, ws, range, layout, unread, since1904);
+      const sheet = readDataSheet(name, ws, range, layout, unread, dates);
       if (sheet.markers.length > 0) data.push(sheet);
     } else {
       const sheet = readInfoSheet(name, ws, range);

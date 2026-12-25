@@ -16,6 +16,11 @@ export interface ImportRow {
   use: boolean;
 }
 
+/** "Дефіцит | < 20 нг/мл": a limit alone may come from a table that explains results. */
+export const loneLimit = ({ row }: MatchedRow) => !row.range && /^[<>≤≥]/.test(row.value);
+/** Whether a row is ticked before the person has looked at it. */
+export const startsTicked = (m: MatchedRow) => m.value !== "" && m.issue !== "unitMismatch" && !loneLimit(m);
+
 /** The marker created for a row the file doesn't have, named as the catalog knows it. */
 export function newMarkerFor({ row, catalog, sheet }: MatchedRow, wb: ParsedWorkbook): NewMarker {
   const taken = (n: string) => wb.data.some((s) => s.name === sheet && s.markers.some((m) => m.nameEn === n));

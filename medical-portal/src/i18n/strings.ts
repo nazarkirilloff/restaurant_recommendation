@@ -36,6 +36,7 @@ const en = {
     missing: "The result couldn’t be read. Enter it from the report, then tick the line.",
     skipped: "These lines of the report weren’t recognised. If they hold results, enter them by hand:",
     noUnit: "The report shows no unit. Check that it's the one shown, then tick it.",
+    loneLimit: "Only a limit is written here, perhaps from an explanation. Tick it if it's the result.",
     rangeDiffers: "The report's range differs from your file's; your file's range is used.",
     replaces: (old: string) => `Replaces ${old} already recorded for this day`,
     twice: "Two lines go to the same marker. Untick or change one.",
@@ -43,6 +44,7 @@ const en = {
     errors: {
       password: "This PDF is protected with a password. Save a copy without it, then try again.",
       unreadable: "This PDF couldn't be read.",
+      notLoaded: "The PDF reader couldn't be loaded. Check the connection and open the file again.",
       scan: "This PDF is a scan (a picture), so there is no text to read. Enter the results by hand, or ask the lab for the electronic version.",
       noRows: "No results were recognised in this PDF. Enter them by hand; the layout may be one the portal doesn't know yet.",
       tooLarge: "This PDF is larger than 20 MB.",
@@ -132,6 +134,10 @@ const en = {
       message: "This file is too big to analyse.",
       detail: "Limits: 50 sheets, 5,000 rows and 300 columns per sheet. Lab result files are much smaller.",
     }),
+    notLoaded: () => ({
+      message: "The file reader couldn't be loaded.",
+      detail: "Check the connection and open the file again. After the first file, this also works offline.",
+    }),
     timeout: () => ({
       message: "Reading this file took too long.",
       detail: "It was stopped after 30 seconds. Is it really a lab results spreadsheet?",
@@ -171,6 +177,7 @@ const uk: Strings = {
     missing: "Результат не вдалося зчитати. Впишіть його з бланка й поставте позначку.",
     skipped: "Ці рядки бланка не розпізнано. Якщо в них є результати, внесіть їх вручну:",
     noUnit: "На бланку немає одиниць. Перевірте, що вони саме такі, і поставте позначку.",
+    loneLimit: "Тут лише межа, можливо, з пояснення. Поставте позначку, якщо це результат.",
     rangeDiffers: "Норма на бланку відрізняється від норми у вашому файлі; береться норма з файлу.",
     replaces: (old: string) => `Замінить ${old}, уже записане за цей день`,
     twice: "Два рядки ведуть до одного показника. Зніміть позначку або змініть один.",
@@ -178,6 +185,7 @@ const uk: Strings = {
     errors: {
       password: "Цей PDF захищено паролем. Збережіть копію без пароля і спробуйте ще раз.",
       unreadable: "Не вдалося прочитати цей PDF.",
+      notLoaded: "Не вдалося завантажити засіб читання PDF. Перевірте з'єднання та відкрийте файл ще раз.",
       scan: "Цей PDF є сканом (зображенням), тексту в ньому немає. Введіть результати вручну або попросіть у лабораторії електронну версію.",
       noRows: "У цьому PDF не розпізнано результатів. Введіть їх вручну: можливо, портал ще не знає такого бланка.",
       tooLarge: "Цей PDF більший за 20 МБ.",
@@ -266,6 +274,10 @@ const uk: Strings = {
     tooComplex: () => ({
       message: "Файл завеликий для аналізу.",
       detail: "Обмеження: 50 аркушів, 5 000 рядків і 300 стовпців на аркуш. Файли з аналізами значно менші.",
+    }),
+    notLoaded: () => ({
+      message: "Не вдалося завантажити засіб читання файлів.",
+      detail: "Перевірте з'єднання та відкрийте файл ще раз. Після першого файлу це працює й без інтернету.",
     }),
     timeout: () => ({
       message: "Читання файлу тривало надто довго.",

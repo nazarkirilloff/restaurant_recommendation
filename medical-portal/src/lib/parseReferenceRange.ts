@@ -40,8 +40,10 @@ function splitNotes(raw: string): { body: string; note?: string } {
 const GROUP_WORD = String.raw`(?:men|man|males?|women|woman|females?|чол(?:овіки|овіків|\.)?|жін(?:ки|ок|\.)?|дорослі|adults?|діти|children)`;
 /** "Negative (<0.9)", "не виявлено < 20 IU/mL": the limit below which the answer is that word. */
 const WORD_LIMIT = /^((?:negativ|негатив|не виявл|not detected|non-?reactive|не ?реактивн)[^\d<>≤≥(]*?)\s*[:(–-]?\s*((?:[<≤]=?|до\s|менше\s|up to\s|0(?:[.,]0+)?\s*[-–—])\s*\d+(?:[.,]\d+)?(?![\d:])[^()]*)\)?$/iu;
-/** These words say what is wrong, not what is normal: "> 1.1 positive". */
-const WRONG = /^\s*(?:(?:weakly|слабо)\s?)?(?:positiv|позитив|reactive|реактивн|borderline|gr[ae]y|elevated|(?:high|low)\s*$|підвищ|висок|низьк|знижен|межов|сумнівн|deficien|insufficien|дефіцит|недостатн)[^\d]*$/iu;
+/** These words say what is wrong, not what is normal: "> 1.1 positive", "≥ 6.5 % diabetes". */
+const WRONG = /(?<![\p{L}-])(?<!(?:no|non|not|without|без|не)\s)(?:(?:слабо)?позитив|positiv|reactive|(?:слабо)?реактивн|borderline|gr[ae]y|elevated|high(?!er)|low(?!er)|підвищ|висок|низьк|знижен|межов|сумнівн|deficien|insufficien|дефіцит|недостатн|(?:pre-?)?diabet|(?:перед)?діабет|abnormal|risk|ризик)/iu;
+const HARMLESS = /(?<!\p{L})(?:(?:low|no|minimal)\s+risk|(?:низьк|мінімальн)\p{L}*\s+ризик\p{L}*|без\s+ризику)/giu;
+const isWrong = (text: string | undefined) => !!text && WRONG.test(text.replace(HARMLESS, " "));
 /** A power without its superscript: "<10⁴ КУО/мл" as "<104 КУО/мл". */
 const LOST_CULTURE = /^\D*10[2-8]\s*(?:КУО|КОЕ|CFU)/iu;
 
@@ -67,7 +69,7 @@ function tidy(raw: string): { body: string; note?: string } {
 }
 
 const POWER = /(?:x|×|х)?\s*10(?:[\^*]\d{1,2}|[⁰¹²³⁴-⁹]+)|1[.,]73\s*(?:кв\.?\s*)?(?:(?:m|м)(?:2|²)?)?|\/\s*100(?=\s*\p{L})|\/\s*24(?=\s*\p{L})|(?<=\p{L})[2²³]/giu;
-const WORDS = /^(?:(.*?)[-–—:,\s]+)?((?:negativ|негатив|не виявл|not detected|normal|норма|optimal|оптимал|desirabl|бажан|acceptabl|рекоменд|positiv|позитив|borderline|elevated|підвищ|deficien|дефіцит)\p{L}*(?:\s+\p{L}+)*)$/iu;
+const WORDS = /^(?:(.*?)[-–—:,\s]+)?((?:negativ|негатив|не виявл|not detected|normal|норма|optimal|оптимал|desirabl|бажан|acceptabl|рекоменд|positiv|позитив|borderline|elevated|підвищ|deficien|дефіцит|(?:low|no|minimal)\s+risk|(?:низьк|мінімальн)\p{L}*\s+ризик|без\s|no\s|non-?)\p{L}*(?:\s+\p{L}+)*)$/iu;
 const FOR_WHOM = new RegExp(String.raw`^(.*?)\s*(?<!\p{L})((?:for\s+|для\s+)?${GROUP_WORD})$`, "iu");
 /** What stands after the numbers: a unit, a word about them, or something that makes the whole range unsafe to use. */
 function after(text: string): { unit?: string; word?: string } | null {
@@ -112,7 +114,7 @@ export function parseReferenceRange(input: unknown): ReferenceRange {
     const rest = after(m[3]);
     if (!rest) return unclear();
     const { unit } = rest;
-    if ([note, rest.word].some((x) => x && WRONG.test(x))) return unclear();
+    if (isWrong(note) || isWrong(m[3])) return unclear();
     note = [note, rest.word].filter(Boolean).join("; ") || undefined;
     switch (m[1]) {
       case "<":
@@ -132,7 +134,7 @@ export function parseReferenceRange(input: unknown): ReferenceRange {
     const rest = after(m[3]);
     if (!rest) return unclear();
     const { unit } = rest;
-    if ([note, rest.word].some((x) => x && WRONG.test(x))) return unclear();
+    if (isWrong(note) || isWrong(m[3])) return unclear();
     note = [note, rest.word].filter(Boolean).join("; ") || undefined;
     let low = toNumber(m[1]);
     let high = toNumber(m[2]);
@@ -145,7 +147,7 @@ export function parseReferenceRange(input: unknown): ReferenceRange {
   }
 
   // "Титр <1:80", "Positive (> 1.1)": more than a word, but not something results can be compared with.
-  if (/\d\s*:\s*\d/.test(body) || (note && /\d/.test(note) && WRONG.test(body))) return unclear();
+  if (/\d\s*:\s*\d/.test(body) || (note && /\d/.test(note) && isWrong(body))) return unclear();
   return { kind: "qualitative", expected: body || raw, note, raw };
 }
 

@@ -4,7 +4,7 @@ import { isoDay } from "../lib/dates";
 import { commaOf, ownUnit, typed } from "../lib/comparable";
 import { emptyWorkbook, resultOn, toMarker } from "../lib/edit";
 import { parseDateText } from "../lib/format";
-import { applyImport, newMarkerFor, type ImportRow } from "../lib/importRows";
+import { applyImport, loneLimit, newMarkerFor, startsTicked, type ImportRow } from "../lib/importRows";
 import { matchRows, rangeDiffers, valueFor } from "../lib/matchMarker";
 import { rangeUnit } from "../lib/parseReferenceRange";
 import { forPerson } from "../lib/person";
@@ -32,7 +32,7 @@ export function PdfImport({ file, onClose }: { file: File; onClose: () => void }
     void readPdf(file).then((r) => {
       if (cancelled) return;
       if (!r.ok) return setError(r.error);
-      setRows(matchRows(r.report.rows, workbook).map((match) => ({ match, target: match.target, value: match.value, use: match.value !== "" && match.issue !== "unitMismatch" })));
+      setRows(matchRows(r.report.rows, workbook).map((match) => ({ match, target: match.target, value: match.value, use: startsTicked(match) })));
       setSkipped(r.report.skipped);
       if (r.report.date) {
         setDay(isoDay(r.report.date));
@@ -90,6 +90,7 @@ export function PdfImport({ file, onClose }: { file: File; onClose: () => void }
               const auto = valueFor(row, marker);
               const notes = [
                 !row.value && !r.value && t.pdf.missing,
+                !r.use && loneLimit(r.match) && t.pdf.loneLimit,
                 twice(r) && t.pdf.twice,
                 auto.issue === "converted" && r.value === auto.value && t.pdf.converted(`${row.value} ${row.unit}`),
                 auto.issue === "unitMismatch" && !r.use && (row.unit ? t.pdf.unitMismatch : t.pdf.noUnit),
@@ -104,7 +105,7 @@ export function PdfImport({ file, onClose }: { file: File; onClose: () => void }
                       const [s, m] = e.target.value.split(":").map(Number);
                       const target = e.target.value === "new" ? null : { sheet: workbook.data[s].name, marker: m };
                       const v = valueFor(row, target ? workbook.data[s].markers[m] : null);
-                      change(i, { target, value: v.value, use: v.value !== "" && v.issue !== "unitMismatch" });
+                      change(i, { target, value: v.value, use: startsTicked({ ...r.match, ...v }) });
                     }}>
                       <option value="new">{t.pdf.newNamed((lang === "uk" && fresh.nameUa) || fresh.nameEn)}</option>
                       {workbook.data.map((s, si) => s.markers.length > 0 && (

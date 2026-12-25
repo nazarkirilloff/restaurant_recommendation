@@ -5,7 +5,7 @@ import { parseReferenceRange } from "../lib/parseReferenceRange";
 import { parseValue } from "../lib/parseValue";
 import { buildRows } from "../lib/rows";
 import type { Marker, ParsedWorkbook } from "../types";
-import { clashes, combine, emptyDoc, getWorkbook, mergeDocs, putWorkbook, removeProfile, sameDoc, type VaultDoc } from "./vaultDoc";
+import { clashes, combine, emptyDoc, getWorkbook, identified, mergeDocs, putWorkbook, removeProfile, sameDoc, type VaultDoc } from "./vaultDoc";
 
 const mk = (en: string, std: string, bio: string, res: Record<string, string>): Marker => ({
   nameEn: en, nameUa: "", category: "c", standard: parseReferenceRange(std), biohacker: parseReferenceRange(bio),
@@ -133,7 +133,36 @@ describe("several results of one test and day", () => {
     expect(all(fix(enter(none, 10, "111"), 30, "111", "115"), mergeDocs(enter(none, 10, "111"), enter(none, 20, "222")))).toEqual(["115", "222"]);
     // One file opened on both.
     expect(all(fix(enter(none, 10, "30"), 30, "30", "33"), enter(none, 40, "31"))).toEqual(["33", "31"]);
-    expect(all(fix(enter(none, 10, "30"), 30, "30", "33"), enter(none, 20, "30"))).toEqual(["33"]);
+    const file = (at: number, d = none) => putWorkbook(d, "p", "Я", combine(getWorkbook(d, "p")!, identified(book(mk("ALT", "<41 U/L", "", { "2024-02-01": "30" })))), at);
+    expect(all(fix(file(10), 30, "30", "33"), file(20))).toEqual(["33"]);
+    expect(all(fix(file(10), 30, "30", ""), file(20))).toEqual([]);
+    // Added again after it was deleted.
+    expect(values(file(50, fix(file(10), 30, "30", "")))).toEqual(["30"]);
+  });
+  it("deleting a file added by mistake leaves equal results of another file", () => {
+    const urine = (...v: string[]) => identified(book(...["Protein", "Glucose", "Ketones", "pH"].map((n, i) => mk(n, "", "", { "2024-06-01": v[i] }))));
+    const mine = putWorkbook(base, "p", "Я", urine("negative", "negative", "negative", "6"), 10);
+    const wrong = putWorkbook(base, "p", "Я", urine("negative", "negative", "trace", "6"), 20);
+    const empty = getWorkbook(wrong, "p")!;
+    const deleted = putWorkbook(wrong, "p", "Я", { ...empty, data: [{ ...empty.data[0], markers: empty.data[0].markers.map((m) => ({ ...m, measurements: [] })) }] }, 30);
+    for (const d of [mergeDocs(mine, deleted), mergeDocs(deleted, mine)]) expect(getWorkbook(d, "p")!.data[0].markers.map((m) => m.measurements.map((x) => x.raw).join())).toEqual(["negative", "negative", "negative", "6"]);
+  });
+  it("a unit that became known doesn't undo a correction made elsewhere", () => {
+    const old = with_(10, mk("ALT", "", "", { "2024-02-01": "52", "2024-03-01": "25" }));
+    const phone = (to: string) => fix(old, 20, "52", to);
+    const file = combine(getWorkbook(old, "p")!, identified(book(mk("ALT", "<41 U/L", "", { "2025-01-01": "30" }))));
+    const computer = putWorkbook(old, "p", "Я", file, 40);
+    expect(all(phone("22"), computer).map((x) => x.split(" ")[0])).toEqual(["22", "25", "30"]);
+    expect(all(phone(""), computer).map((x) => x.split(" ")[0])).toEqual(["25", "30"]);
+  });
+  it("results shown apart stay where they are kept", () => {
+    const both = mergeDocs(with_(10, mk("Hemoglobin", "", "", { "2024-01-01": "14.1" }), mk("ALT", "", "", {})), with_(20, mk("Hemoglobin", "135–175 g/L", "", { "2025-01-01": "145" }), mk("ALT", "", "", {})));
+    const open = getWorkbook(both, "p")!;
+    expect(open.data[0].markers.map((m) => m.measurements.map((x) => x.raw))).toEqual([["145"], ["14.1"], []]);
+    expect(putWorkbook(both, "p", "Я", open, 30)).toEqual(both);
+    const computer = putWorkbook(both, "p", "Я", { ...open, person: { sex: "female" } }, 40);
+    const phone = putWorkbook(both, "p", "Я", setResults(open, "Blood", new Date(2024, 0, 1), [{ marker: 1, text: "14.7" }]), 30);
+    expect(getWorkbook(mergeDocs(computer, phone), "p")!.data[0].markers.map((m) => m.measurements.map((x) => x.raw))).toEqual([["145"], ["14.7"], []]);
   });
   it("shows the same number once, and lets go of it at once", () => {
     const twice = mergeDocs(fix(enter(none, 10, "111"), 30, "111", "115"), enter(none, 20, "115"));
@@ -201,5 +230,9 @@ describe("numbers that can be read in two ways", () => {
   it("keeps the other sheets of every file", () => {
     const info = (name: string, line: string): ParsedWorkbook => ({ ...book(), info: [{ name, lines: [line] }] });
     expect(combine(combine(info("Notes", "a"), info("Plan", "b")), info("Notes", "a")).info.map((s) => s.name)).toEqual(["Notes", "Plan"]);
+    // A changed version of a sheet takes its place; another sheet of the same name doesn't.
+    const notes = (...lines: string[]): ParsedWorkbook => ({ ...book(), info: [{ name: "Notes", lines }] });
+    expect(combine(notes("a", "b"), notes("a", "b", "c")).info).toEqual([{ name: "Notes", lines: ["a", "b", "c"] }]);
+    expect(combine(notes("a", "b"), notes("x", "y")).info).toHaveLength(2);
   });
 });

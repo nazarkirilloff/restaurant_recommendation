@@ -76,11 +76,11 @@ function inside(v: Interval, n: Interval): boolean {
 function norm(text: string): string {
   return text
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}+]+/gu, " ")
+    .replace(/[^\p{L}\p{N}+]+|ʼ/gu, " ")
     .trim();
 }
 
-const NEGATIVE = /^(?:negative|not detected|absent|abs|none|neg|nil|not found|no|non reactive|not reactive|undetected|undetectable|(?:none|not) seen|no growth|рост[уі] не виявлено|не ?реактивн(?:ий|а|е|і|о)|не (?:виявлен|знайден)(?:о|ий|а|і)|не виявл|не (?:виявля|визнача)(?:є|ю)ться|негатив|негативн(?:ий|а|е|і|о)|від ємн(?:ий|а|е|і|о)|відсутн(?:ій|я|є|і|ьо)|немає)(?: результат)?$/;
+const NEGATIVE = /^(?:negative|not detected|absent|abs|none|neg|nil|not found|no|non reactive|not reactive|undetected|undetectable|(?:none|not) seen|none detected|not present|absence|no growth|рост[уі] не виявлено|не виявлено рост[уі]|р[іо]ст відсутній|отрицательн(?:о|ый|ая)|негат|відсутність|не ?реактивн(?:ий|а|е|і|о)|не (?:виявлен|знайден)(?:о|ий|а|і)|не виявл|не (?:виявля|визнача)(?:є|ю)ться|негатив|негативн(?:ий|а|е|і|о)|від ємн(?:ий|а|е|і|о)|відсутн(?:ій|я|є|і|ьо)|немає)(?: результат)?$/;
 const POSITIVE = /^(?:positive|pos|detected|found|present|reactive|weakly positive|\d ?[+]+|[+]+|(?:виявлен|знайден)(?:о|ий|а|і)|(?:слабо ?)?позитивн(?:ий|а|е|і|о)|присутн(?:ій|я|є|і))$/;
 const NORMAL_WORDS = ["normal", "norm", "within range", "within normal limits", "норма", "в нормі", "у нормі"];
 
@@ -90,7 +90,7 @@ const word = (text: string) => (/^\s*\(?\s*[-–−]\s*\)?\s*$/.test(text) ? "ne
 const NOTHING_FOUND = /^(?:negative|neg|not detected|not found|undetected|undetectable|не (?:виявлен|знайден)(?:о|ий|а|і)|не виявл|не виявля(?:є|ю)ться|негатив|негативн(?:ий|а|е|і|о))(?: результат)?$/;
 const ABSENT = /^(?:absent|abs|відсутн(?:ій|я|є|і|ьо))$/;
 /** Not measured, or too little to measure: the text doesn't tell. */
-const NOBODY_KNOWS = /^(?:не визначен(?:о|ий|а|і)|n ?d|в роботі|pending|скасовано|cancelled)$/;
+const NOBODY_KNOWS = /^(?:не визначен(?:о|ий|а|і)|n ?d|в роботі|pending|скасовано|cancelled|н в)$/;
 export const isPositive = (text: string) => POSITIVE.test(word(text));
 export const isNegative = (text: string) => NEGATIVE.test(word(text));
 export const isNormal = (text: string) => NORMAL_WORDS.includes(word(text));

@@ -4,7 +4,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { cabinet } from "../cabinet/browser";
 import type { CabinetState } from "../cabinet/cabinet";
-import { clashes, clock, combine, emptyDoc, getWorkbook, newPersonId, profiles, putWorkbook, sameWorkbook, type Profile, type VaultDoc } from "../cabinet/vaultDoc";
+import { clashes, clock, combine, identified, emptyDoc, getWorkbook, newPersonId, profiles, putWorkbook, sameWorkbook, type Profile, type VaultDoc } from "../cabinet/vaultDoc";
 import { useI18n } from "../i18n/I18n";
 import type { Lang, Strings } from "../i18n/strings";
 import { comparable } from "../lib/comparable";
@@ -284,7 +284,7 @@ export function AppProvider({ children }: { children: (toastText: string | null)
       void parseInBrowser(f).then((r) => {
         setReading(false);
         setUnread((r.ok && r.unread) || []);
-        if (r.ok) add(r.workbook);
+        if (r.ok) add(identified(r.workbook));
         else setFailure(r);
       });
     },
