@@ -3,17 +3,17 @@ import { toNumber } from "./parseValue";
 
 const NUM = String.raw`[+-]?\d+(?:[.,]\d+)?`;
 const OP_RE = new RegExp(String.raw`^(<=|>=|<|>|≤|≥)\s*(${NUM})\s*(.*)$`);
-const BETWEEN_RE = new RegExp(String.raw`^(${NUM})\s*(?:–|—|-|to)\s*(${NUM})\s*(.*)$`, "i");
+const BETWEEN_RE = new RegExp(String.raw`^(${NUM})\s*(?:–|—|-|to|до)\s*(${NUM})\s*(.*)$`, "i");
 
 // Word forms used on Ukrainian (and some English) lab reports.
 // \b doesn't work for Cyrillic, so require whitespace or a digit after the word.
 const AFTER = String.raw`(?:\s+|(?=[+-]?\d))`;
 const WORD_OPS: [RegExp, string][] = [
   [new RegExp(String.raw`^(?:від|from)${AFTER}(${NUM})\s*(?:до|to)${AFTER}(${NUM})`, "i"), "$1–$2"],
-  [new RegExp(String.raw`^(?:до|не більше|up to|max\.?)${AFTER}`, "i"), "≤"],
-  [new RegExp(String.raw`^(?:від|не менше|min\.?)${AFTER}`, "i"), "≥"],
-  [new RegExp(String.raw`^(?:більше|понад|вище|above|over)${AFTER}`, "i"), ">"],
-  [new RegExp(String.raw`^(?:менше|нижче|below|under)${AFTER}`, "i"), "<"],
+  [new RegExp(String.raw`^(?:до|не більше(?:\s+ніж)?|не вище|not more than|up to|max\.?)${AFTER}`, "i"), "≤"],
+  [new RegExp(String.raw`^(?:від|не менше(?:\s+ніж)?|не нижче|not less than|min\.?)${AFTER}`, "i"), "≥"],
+  [new RegExp(String.raw`^(?:більше|понад|вище|above|over|more than|greater than)${AFTER}`, "i"), ">"],
+  [new RegExp(String.raw`^(?:менше|нижче|below|under|less than)${AFTER}`, "i"), "<"],
 ];
 
 /** "до 5,0 ммоль/л" → "≤5,0 ммоль/л"; "від 3 до 5" → "3–5". */
@@ -37,6 +37,38 @@ function splitNotes(raw: string): { body: string; note?: string } {
   return { body, note: notes.length ? notes.join("; ") : undefined };
 }
 
+/** The same range written in the way the patterns below expect. */
+function tidy(raw: string): { body: string; note?: string } {
+  let { body, note } = splitNotes(raw.replace(/\u2212/g, "-"));
+  // "(3.9–5.6)": the brackets are around the range itself.
+  if (!body && note) [body, note] = [note, undefined];
+  // "Adults: 3.9–5.6", "> 18 years: 0.4–4.0": who or what the range is for.
+  const label = /^([^:]*\p{L}[^:]*):\s*(?=[\d<>≤≥]|до\s|від\s)(.+)$/u.exec(body);
+  if (label) [body, note] = [label[2], [label[1].trim(), note].filter(Boolean).join("; ")];
+  body = body
+    .replace(/^\[([^[\]]*)\]/, "$1")
+    .replace(/^(?:норма|норм\.|normal|ref\.?)\s*:?\s*(?=[<>≤≥\d])/i, "")
+    .replace(/^(?:=\s*([<>])|([<>])\s*(?:або|or)\s*=)/, "$1$2=")
+    .replace(/^(\d+(?:[.,]\d+)?)\.\.\.?(?=\d)/, "$1–")
+    // "1 000" and "4.0 % – 5.6 %"
+    .replace(/(?<![\d.,^*])([1-9]\d{0,2})((?: \d{3})+)(?![\d.,]*\d)/g, (_, a: string, b: string) => a + b.replace(/ /g, ""))
+    .replace(new RegExp(String.raw`^(${NUM})\s*([^\d\s–—-][^\d–—-]*?)\s*([–—-])\s*(${NUM})\s*(?=\2(?:\s|$))`), "$1$3$4 ");
+  return { body, note };
+}
+
+const POWER = /(?:x|×|х)?\s*10(?:[\^*]\d{1,2}|[⁰¹²³⁴-⁹]+)|1[.,]73\s*(?:m|м)(?:2|²)|\/\s*100(?=\s*\p{L})|\/\s*24(?=\s*\p{L})|(?<=\p{L})[2²³]/giu;
+const WORDS = /^(?:(.*?)[-–—:,\s]+)?((?:negativ|негатив|не виявл|not detected|normal|норма|optimal|оптимал|desirabl|бажан|acceptabl|рекоменд|borderline|elevated|підвищ)\p{L}*(?:\s+\p{L}+)*)$/iu;
+/** What stands after the numbers: a unit, a word about them, or something that makes the whole range unsafe to use. */
+function after(text: string): { unit?: string; word?: string } | null {
+  const tail = text.trim();
+  const word = WORDS.exec(tail);
+  if (word) {
+    const before = after(word[1] ?? "");
+    return before && { unit: before.unit, word: word[2] };
+  }
+  return /[\d;,:<>≤≥^]/.test(tail.replace(POWER, "")) ? null : { unit: tail || undefined };
+}
+
 /** 1100 for "1,100", which may also be 1.1 written with a decimal comma. */
 const thousands = (text: string) => (/^[1-9]\d{0,2},\d{3}$/.test(text) ? Number(text.replace(",", "")) : undefined);
 
@@ -52,7 +84,9 @@ export function parseReferenceRange(input: unknown): ReferenceRange {
     return { kind: "none", note: splitNotes(raw).note, raw };
   }
 
-  const { body, note } = splitNotes(raw);
+  const split = tidy(raw);
+  const { body } = split;
+  let { note } = split;
 
   if (/constant/i.test(body)) return { kind: "constant", note, raw };
 
@@ -62,7 +96,10 @@ export function parseReferenceRange(input: unknown): ReferenceRange {
     const big = thousands(m[2]);
     const high = big && { grouped: { high: big } };
     const low = big && { grouped: { low: big } };
-    const unit = m[3].trim() || undefined;
+    const rest = after(m[3]);
+    if (!rest) return { kind: "none", note, raw, unclear: true };
+    const { unit } = rest;
+    note = [note, rest.word].filter(Boolean).join("; ") || undefined;
     switch (m[1]) {
       case "<":
         return { kind: "lt", high: value, ...high, unit, note, raw };
@@ -78,14 +115,18 @@ export function parseReferenceRange(input: unknown): ReferenceRange {
 
   m = BETWEEN_RE.exec(wordsToSymbols(body));
   if (m) {
+    const rest = after(m[3]);
+    if (!rest) return { kind: "none", note, raw, unclear: true };
+    const { unit } = rest;
+    note = [note, rest.word].filter(Boolean).join("; ") || undefined;
     let low = toNumber(m[1]);
     let high = toNumber(m[2]);
     const [bigLow, bigHigh] = [thousands(m[1]), thousands(m[2])];
     // "200–1,100" makes sense in one way only.
     if (low > high && (bigLow ?? low) <= (bigHigh ?? high)) [low, high] = [bigLow ?? low, bigHigh ?? high];
-    else if (bigLow || bigHigh) return { kind: "between", low, high, grouped: { low: bigLow ?? low, high: bigHigh ?? high }, unit: m[3].trim() || undefined, note, raw };
+    else if (bigLow || bigHigh) return { kind: "between", low, high, grouped: { low: bigLow ?? low, high: bigHigh ?? high }, unit, note, raw };
     if (low > high) [low, high] = [high, low];
-    return { kind: "between", low, high, unit: m[3].trim() || undefined, note, raw };
+    return { kind: "between", low, high, unit, note, raw };
   }
 
   return { kind: "qualitative", expected: body || raw, note, raw };
@@ -102,7 +143,7 @@ export function formatRange(range: ReferenceRange): string {
       return range.expected;
     default: {
       // Use the file's own text so precision is preserved ("5.0", not "5").
-      const body = splitNotes(range.raw)
+      const body = tidy(range.raw)
         .body.replace(/(\d)\s*-\s*(\d)/, "$1–$2")
         .replace(/^<=/, "≤")
         .replace(/^>=/, "≥");

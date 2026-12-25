@@ -140,6 +140,16 @@ await suite("result", async ({ check, site, browser }) => {
   ws = XLSX.read((await a.download(table())).bytes).Sheets.Blood;
   check("a table from scratch keeps the entered units", ws.F2?.v === 5.4 && ws.D2?.v === "<5.0 mmol/L", `${ws.F2?.v} ${ws.D2?.v}`);
 
+  // Cells that can't be read are named, not left out in silence.
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Marker EN", "Reference", "2025-01-05", "Mar 2025"], ["ALT", "<41 U/L", 20, 30], ["Glucose", "3.9–5.6 mmol/L", { t: "n", v: 45813, z: "d-mmm" }, 5]]), "Blood");
+  await a.open({ name: "x.xlsx", mimeType: "", buffer: XLSX.write(wb, { type: "buffer" }) });
+  const unread = page.locator(".unr");
+  await unread.waitFor();
+  check("cells that can't be read are named", /Glucose, 2025-01-05/.test(await unread.innerText()) && /Mar 2025/.test(await unread.innerText()), await unread.innerText());
+  await unread.getByRole("button", { name: "Got it" }).click();
+  check("…until the person has seen it", (await unread.count()) === 0);
+
   check("nothing was sent to the server but the question whether a cabinet is open", a.api.every((x) => x.body === "" || x.body === "{}"), JSON.stringify(a.api));
   check("no errors, violations or outside requests", a.bad.length === 0, a.bad.join(" | "));
 });

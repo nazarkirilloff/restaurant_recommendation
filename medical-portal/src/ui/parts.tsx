@@ -1,3 +1,5 @@
+import { ownUnit } from "../lib/comparable";
+import { isoDay } from "../lib/dates";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useApp } from "../app/store";
 import { focusHeading, headingReady } from "../app/router";
@@ -36,7 +38,8 @@ export const RowBar = ({ r, first }: { r: Row; first?: boolean }) => (
 );
 export function RowValue({ r }: { r: Row }) {
   const { lang } = useApp();
-  return <span className={isWord(r) ? "vl vl-w" : "vl"}><b>{showValue(r.latest.raw, lang)}</b> <small>{isWord(r) ? "" : unitText(r, lang)}</small></span>;
+  const text = showValue(r.latest.raw, lang);
+  return <span className={isWord(r) ? "vl vl-w" : text.length > 6 ? "vl vl-l" : "vl"}><b>{text}</b> <small>{isWord(r) || ownUnit(r.latest.raw) ? "" : unitText(r, lang)}</small></span>;
 }
 
 /** The date of a result older than the newest analysis. */
@@ -208,9 +211,12 @@ export function Check({ label, hint, checked, onChange }: { label: string; hint?
 }
 
 /** Change since the previous result in the units shown; null when there is nothing to compare. */
+/** The last result of an earlier day. */
+export const earlier = (r: Row) => r.marker.measurements.filter((m) => isoDay(m.date) < isoDay(r.latest.date)).at(-1);
 export function changeOf(r: Row, lang: "en" | "uk"): { text: string; more: boolean; since: Date; percent: number | null } | "same" | null {
-  const [a, b] = r.marker.measurements.slice(-2);
-  if (!b || a.value.kind !== "number" || b.value.kind !== "number") return null;
+  const b = r.latest;
+  const a = earlier(r);
+  if (!a || a.value.kind !== "number" || b.value.kind !== "number") return null;
   const digits = Math.min(4, Math.max(decimalsOf(a.raw), decimalsOf(b.raw)));
   const at = (m: typeof a) => (m.value.kind === "number" ? Number(m.value.numeric.toFixed(digits)) : 0);
   const d = Number((at(b) - at(a)).toFixed(digits));

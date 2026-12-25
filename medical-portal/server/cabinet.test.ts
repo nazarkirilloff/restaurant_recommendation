@@ -527,3 +527,140 @@ describe("someone hostile", () => {
     expect(network("203.0.113.9")).toBe("203.0.113.9");
   });
 });
+
+describe("two tabs of one browser", () => {
+  const wait = (n = 20) => new Promise((r) => setTimeout(r, n));
+  /** A device with one tab, and a second tab of the same browser that has seen nothing new since. */
+  const tabs = async (login: string) => {
+    const pc = device();
+    await pc.cabinet.create(login, PW, true, doc("0"));
+    const two = new Cabinet(pc.deps);
+    await two.start();
+    await wait();
+    return { pc, two };
+  };
+  const fresh = async (login: string, pw = PW) => {
+    const d = device();
+    await d.cabinet.signIn(login, pw, false);
+    return names(d.cabinet);
+  };
+
+  it("sends what a closed tab left unsent, before saying that everything is saved", async () => {
+    const { pc, two } = await tabs("t1");
+    pc.net.up = false;
+    add(pc.cabinet, "x");
+    await settle(pc.cabinet);
+    pc.net.up = true;
+    await two.pull();
+    await settle(two);
+    expect(two.state).toMatchObject({ sync: "saved" });
+    expect(await fresh("t1")).toEqual(["0", "x"]);
+  });
+
+  it("asks before signing out if another tab's work can't be sent", async () => {
+    const { pc, two } = await tabs("t2");
+    pc.net.up = false;
+    add(pc.cabinet, "x");
+    await settle(pc.cabinet);
+    expect(await two.allSent()).toBe(false);
+    pc.net.up = true;
+    expect(await two.allSent()).toBe(true);
+    await two.signOut();
+    expect(await fresh("t2")).toEqual(["0", "x"]);
+  });
+
+  it("keeps the unsent work of both tabs when the session ends elsewhere", async () => {
+    for (const both of [false, true]) {
+      const login = `t3-${both}`;
+      const { pc, two } = await tabs(login);
+      pc.net.up = false;
+      if (both) {
+        add(two, "y");
+        await settle(two);
+      }
+      add(pc.cabinet, "x");
+      await settle(pc.cabinet);
+      const other = device();
+      await other.cabinet.signIn(login, PW, false);
+      await other.cabinet.changePassword(PW, `${PW} новий`);
+      pc.net.up = true;
+      if (both) await pc.cabinet.pull();
+      await wait();
+      await two.pull();
+      await wait();
+      expect(two.state).toMatchObject({ status: "ended", unsaved: true });
+      expect(pc.disk()).toBeNull();
+      const again = new Cabinet(pc.deps);
+      await again.start();
+      await again.signIn(login, `${PW} новий`, true);
+      await settle(again);
+      expect(names(again)).toEqual(both ? ["0", "x", "y"] : ["0", "x"]);
+      await wait();
+      expect(pc.left()).toEqual([]);
+    }
+  });
+
+  it("keeps waiting work on the device until the server has it", async () => {
+    const { pc } = await tabs("t4");
+    pc.net.up = false;
+    add(pc.cabinet, "x");
+    await settle(pc.cabinet);
+    const other = device();
+    await other.cabinet.signIn("t4", PW, false);
+    await other.cabinet.signOutOthers();
+    pc.net.up = true;
+    await pc.cabinet.pull();
+    await wait();
+    // The connection drops right after signing in, and the page is closed.
+    const call: Deps["call"] = async (p, b, a) => {
+      const r = await pc.deps.call(p, b, a);
+      if (p === "login") pc.net.up = false;
+      return r;
+    };
+    const first = new Cabinet({ ...pc.deps, call });
+    await first.start();
+    await first.signIn("t4", PW, false);
+    await settle(first);
+    expect(pc.left()).toHaveLength(1);
+    pc.net.up = true;
+    const second = new Cabinet(pc.deps);
+    await second.start();
+    await second.signIn("t4", PW, false);
+    await settle(second);
+    await wait();
+    expect(pc.left()).toEqual([]);
+    expect(await fresh("t4")).toEqual(["0", "x"]);
+  });
+});
+
+describe("limits", () => {
+  it("never saves a vault that couldn't be opened again", async () => {
+    const a = device();
+    await a.cabinet.create("big", PW, true, doc("0"));
+    const huge = emptyDoc();
+    huge.people.huge = { name: "x".repeat(C.MAX_PLAIN), u: 1 };
+    a.cabinet.save(huge);
+    await settle(a.cabinet);
+    expect(a.cabinet.state).toMatchObject({ sync: "full" });
+    expect(a.cabinet.atRisk).toBe(true);
+    const b = device();
+    await b.cabinet.signIn("big", PW, false);
+    expect(names(b.cabinet)).toEqual(["0"]);
+  });
+
+  it("opens with the recovery key, but not the password, if the server's secret is replaced", async () => {
+    const a = device();
+    const key = await a.cabinet.create("secret", PW, false, doc("0"));
+    const call: Deps["call"] = async (path, body, account = "1") => {
+      const headers = { origin: SITE, "x-cabinet": account, "content-type": "application/json" };
+      const res = await handleApi(new Request(`${SITE}/api/${path}`, { method: "POST", body: JSON.stringify(body), headers }), { db, secret: "y".repeat(40), ip: "192.0.2.1", now: clock });
+      const data = (await res.json()) as Record<string, unknown>;
+      if (res.ok) return data;
+      throw new ApiError(data.error as "wrong", data);
+    };
+    const c = new Cabinet({ ...device().deps, call });
+    expect(await code(c.signIn("secret", PW, false))).toBe("wrong");
+    expect(await code(c.recover("secret", key, `${PW} 2`, false))).toBe("ok");
+    expect(names(c)).toEqual(["0"]);
+  });
+});

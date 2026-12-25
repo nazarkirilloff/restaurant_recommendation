@@ -4,7 +4,7 @@ import { useApp } from "../app/store";
 import { ApiError } from "../cabinet/api";
 import type { NewKey } from "../app/store";
 import { cabinet } from "../cabinet/browser";
-import { MAX_LOGIN, MIN_LOGIN, MIN_PASSWORD, normalLogin } from "../cabinet/crypto";
+import { MAX_LOGIN, MIN_LOGIN, MIN_PASSWORD, normalLogin, TooLarge } from "../cabinet/crypto";
 import { noteKeySaved } from "../cabinet/vaultDoc";
 import { weakness } from "../cabinet/password";
 import { downloadFile } from "../lib/exportInBrowser";
@@ -16,10 +16,11 @@ type Trouble = { title: string; text: string };
 /** What went wrong, in words; `key` is for the recovery form. */
 export function troubleOf(e: unknown, t: Strings, key = false): Trouble {
   const a = t.ui.acc;
-  const code = e instanceof ApiError ? e.code : "server";
+  const code = e instanceof ApiError ? e.code : e instanceof TooLarge ? "too_large" : "server";
   if (code === "wrong") return key ? { title: a.wrongKey, text: a.wrongKeyText } : { title: a.wrong, text: a.wrongText };
   if (code === "too_many") return { title: a.many(Math.max(1, Math.ceil(Number((e as ApiError).data.wait ?? 60) / 60))), text: a.manyText };
   if (code === "offline") return { title: a.offline, text: a.offlineText };
+  if (code === "too_large") return { title: a.large, text: "" };
   if (code === "taken") return { title: a.taken, text: "" };
   return { title: a.server, text: a.serverText };
 }

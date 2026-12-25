@@ -1,5 +1,6 @@
 import brand from "../brand.json";
 import type { Marker, ParsedWorkbook, RangeMode } from "../types";
+import { activeRange } from "./ranges";
 import { judge, needsLook, type Verdict } from "./rows";
 
 export interface RetestItem {
@@ -7,6 +8,7 @@ export interface RetestItem {
   sheet: string;
   last: Date;
   verdict: Verdict;
+  source: RangeMode;
 }
 
 /** The same day n months earlier; the month's last day when it's shorter. */
@@ -27,7 +29,7 @@ export function overdue(wb: ParsedWorkbook, mode: RangeMode, months: number, tod
     for (const marker of s.markers) {
       const latest = marker.measurements.at(-1);
       if (!latest || latest.date > limit || marker.standard.kind === "constant") continue;
-      items.push({ marker, sheet: s.name, last: latest.date, verdict: judge(latest.value, marker, mode) });
+      items.push({ marker, sheet: s.name, last: latest.date, verdict: judge(latest.value, marker, mode), source: activeRange(marker, mode).source });
     }
   }
   const bad = (i: RetestItem) => (needsLook(i.verdict) ? 0 : 1);

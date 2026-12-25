@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { headingReady } from "../app/router";
 import { useApp } from "../app/store";
 import type { Explanation } from "../data/markerExplanations";
+import { isoDay } from "../lib/dates";
 import { history, okSince, room } from "../lib/history";
 import { fullName, showDate, showName, showPercent, showRange, showUnit, showValue } from "../lib/show";
 import { rangeUnit } from "../lib/parseReferenceRange";
@@ -9,7 +10,7 @@ import { isOff, needsLook } from "../lib/rows";
 import { NormBar } from "../ui/NormBar";
 import { HistoryChart } from "../ui/HistoryChart";
 import { Icon, Plate } from "../ui/marks";
-import { changeOf, groupTitle, hasLimits, isWord, RowValue, RowVerdict, unitText, VerdictLine } from "../ui/parts";
+import { changeOf, earlier, groupTitle, hasLimits, isWord, RowValue, RowVerdict, unitText, VerdictLine } from "../ui/parts";
 
 export function Detail({ id }: { id: string }) {
   const { t, lang, rows, view, back, go, ask, demo } = useApp();
@@ -37,7 +38,7 @@ export function Detail({ id }: { id: string }) {
   const both = m.biohacker.kind !== "none" && m.standard.kind !== "none";
   const tell = r.verdict.soft ? null : r.verdict.tone === "high" ? about?.high : r.verdict.tone === "low" ? about?.low : null;
   const story = [
-    c === "same" ? d.sameAs(showDate(m.measurements.at(-2)!.date, t)) : c ? d.change(c.text, c.more, showDate(c.since, t)) : m.measurements.length < 2 && d.one,
+    c === "same" ? d.sameAs(showDate(earlier(r)!.date, t)) : c ? d.change(c.text, c.more, showDate(c.since, t)) : m.measurements.length < 2 && d.one,
     since && points.length > 1 && +since !== +r.latest.date && !words && (target ? d.sinceTarget : d.since)(showDate(since, t)),
   ].filter(Boolean).join(". ");
   const options = r.verdict.unsure ? (m.options?.[r.source] ?? []) : [];
@@ -85,12 +86,12 @@ export function Detail({ id }: { id: string }) {
       <section className="dt-l">
         <h2>{d.results}</h2>
         <ul>
-          {[...points].reverse().map((p, i) => (
+          {points.map((p, i) => ({ p, nth: points.slice(0, i).filter((x) => isoDay(x.m.date) === isoDay(p.m.date)).length })).reverse().map(({ p, nth }, i) => (
             <li key={i}>
               <span>{showDate(p.m.date, t)}</span>
               <b>{showValue(p.m.raw, lang)}</b>
               <VerdictLine v={p.verdict} source={r.source} words={words} size={isOff(p.verdict) || needsLook(p.verdict) ? 13 : 11} />
-              {!demo && <button type="button" className="ln" aria-label={d.editDay(showDate(p.m.date, t))} onClick={() => ask({ k: "editor", date: p.m.date, query: m.nameEn, sheet: r.sheet })}>{d.edit}</button>}
+              {!demo && <button type="button" className="ln" aria-label={d.editDay(showDate(p.m.date, t))} onClick={() => ask({ k: "editor", date: p.m.date, nth, query: m.nameEn, sheet: r.sheet })}>{d.edit}</button>}
             </li>
           ))}
         </ul>

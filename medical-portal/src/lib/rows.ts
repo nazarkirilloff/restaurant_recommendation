@@ -48,20 +48,27 @@ const ABSENCE = /negativ|не виявлено|негатив|not detected/i;
 export function judge(value: CellValue, marker: Marker, mode: RangeMode): Verdict {
   const { range, source } = activeRange(marker, mode);
   const options = marker.options?.[source];
-  if (options) {
-    const all = options.map((r) => judgeBy(value, r, marker));
-    if (all.some((v) => v.tone !== all[0].tone)) return { tone: "none", percent: null, soft: false, unsure: true };
-  }
-  const v = judgeBy(value, range, marker);
+  const all = options?.map((r) => judgeBy(value, r, marker));
+  const v: Verdict = all?.some((x) => x.tone !== all[0].tone) ? { tone: "none", percent: null, soft: false, unsure: true } : judgeBy(value, range, marker);
   if (source === "standard" || marker.standard.kind === "none") return v;
   const medical = judge(value, marker, "standard");
   if (isOff(v)) return { ...v, soft: medical.tone === "ok" };
-  return isOff(medical) || medical.tone === "found" ? { ...medical, medical: true } : v;
+  return isOff(medical) || medical.tone === "found" || medical.tone === "odd" ? { ...medical, medical: true } : v;
 }
+/** A result of the marker's history: not judged if the person was of another age than the range is for. */
+export function judgeOn(m: Measurement, marker: Marker, mode: RangeMode): Verdict {
+  const years = marker.years?.[activeRange(marker, mode).source];
+  const y = m.date.getFullYear();
+  return years && (y < years[0] || y > years[1]) ? { tone: "none", percent: null, soft: false } : judge(m.value, marker, mode);
+}
+
+/** Antibodies that stay for life after a common infection or a vaccine. For HIV, hepatitis C, syphilis or autoimmune tests IgG is news. */
+const COMMON = /cmv|цмв|cytomegal|цитомегал|ebv|вeб|epstein|епштейн|барр|herpes|герпес|hsv|впг|varicella|vzv|zoster|вітрян|rubella|краснух|measles|rubeola|(?<!\p{L})кір(?!\p{L})|mumps|паротит|parvo|парво|toxoplas|токсоплазм|pylori|пілорі|covid|sars|коронавірус/iu;
+const isQuiet = (name: string) => /\bigg\b/i.test(name) && !/\big[ma]\b/i.test(name) && COMMON.test(name);
 
 function judgeBy(value: CellValue, range: ReferenceRange, marker: Marker): Verdict {
   const plain = (tone: Tone): Verdict => ({ tone, percent: null, soft: false });
-  const found: Verdict = /\bigg\b/i.test(`${marker.nameEn} ${marker.nameUa}`) ? { ...plain("found"), quiet: true } : plain("found");
+  const found: Verdict = isQuiet(`${marker.nameEn} ${marker.nameUa}`) ? { ...plain("found"), quiet: true } : plain("found");
   const absent = range.kind !== "none" && range.kind !== "qualitative" && ABSENCE.test(range.note ?? "");
   if (absent && value.kind === "qualitative") {
     return isPositive(value.text) ? found : isNegative(value.text) || isNormal(value.text) ? plain("ok") : plain("odd");

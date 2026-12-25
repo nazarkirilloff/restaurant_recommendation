@@ -19,6 +19,8 @@ export interface ResultEntry {
   /** Position in the sheet's `markers` (names may repeat in real files). */
   marker: number;
   text: string;
+  /** Which of the day's results, if the marker has several. */
+  nth?: number;
 }
 
 export const sameDay = (a: Date, b: Date) =>
@@ -39,10 +41,15 @@ function replaceSheet(wb: ParsedWorkbook, name: string, change: (s: DataSheet) =
   return { ...wb, data: wb.data.map((s) => (s.name === name ? change(s) : s)) };
 }
 
-function withResult(marker: Marker, date: Date, text: string): Marker {
+/** Position of the day's nth result, or of its first if there are fewer; -1 when the day has none. */
+function positionOn(marker: Marker, date: Date, nth = 0): number {
+  const all = marker.measurements.flatMap((m, i) => (sameDay(m.date, date) ? [i] : []));
+  return all[nth] ?? all[0] ?? -1;
+}
+
+function withResult(marker: Marker, date: Date, text: string, nth?: number): Marker {
   const value = parseValue(text);
-  // A day may have two results (morning and evening); the one shown in the editor is the first.
-  const at = marker.measurements.findIndex((m) => sameDay(m.date, date));
+  const at = positionOn(marker, date, nth);
   const rest = marker.measurements.filter((_, i) => i !== at);
   if (value.kind === "empty") {
     return rest.length === marker.measurements.length ? marker : { ...marker, measurements: rest };
@@ -56,7 +63,7 @@ function withResult(marker: Marker, date: Date, text: string): Marker {
 export function setResults(wb: ParsedWorkbook, sheet: string, date: Date, entries: ResultEntry[]): ParsedWorkbook {
   return replaceSheet(wb, sheet, (s) => {
     const markers = [...s.markers];
-    for (const e of entries) if (markers[e.marker]) markers[e.marker] = withResult(markers[e.marker], date, e.text);
+    for (const e of entries) if (markers[e.marker]) markers[e.marker] = withResult(markers[e.marker], date, e.text, e.nth);
     return rebuild(s.name, markers);
   });
 }
@@ -90,8 +97,8 @@ export function addMarker(wb: ParsedWorkbook, sheet: string, marker: NewMarker):
 }
 
 /** Text already recorded for a marker on a day ("" when none). */
-export function resultOn(marker: Marker, date: Date | null): string {
-  return (date && marker.measurements.find((m) => sameDay(m.date, date))?.raw) || "";
+export function resultOn(marker: Marker, date: Date | null, nth?: number): string {
+  return (date && marker.measurements[positionOn(marker, date, nth)]?.raw) || "";
 }
 
 /** A blank workbook for people who start without a spreadsheet. */

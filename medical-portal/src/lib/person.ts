@@ -15,6 +15,8 @@ export interface Group {
 
 const FEMALE = /(?<!\p{L})(?:women|woman|females?|жін(?:ки|ок|очий)?|ж)(?!\p{L})/iu;
 const MALE = /(?<!\p{L})(?:men|man|males?|чол(?:овіки|овіків|овічий)?|ч)(?!\p{L})/iu;
+const CHILD = /(?<!\p{L})(?:child(?:ren)?|kids?|діти|дітей|дитячий)(?!\p{L})/iu;
+const ADULT = /(?<!\p{L})(?:adults?|дорослі|дорослих)(?!\p{L})/iu;
 const YEARS = String.raw`(?:\s*(?:y(?:ears?|rs?)?|рок(?:и|ів)|р\.?))`;
 
 /** Who a note such as "men 40–50", "жінки", "18+ years" is about. */
@@ -41,8 +43,18 @@ export function groupOf(note: string | undefined): Group {
     m = new RegExp(String.raw`^[\s,]*(\d{1,3})\s*\+${tail}`, "iu").exec(text);
     return m ? { minAge: Number(m[1]) } : null;
   };
+  if (CHILD.test(note)) g.maxAge = 17;
+  if (ADULT.test(note)) g.minAge = 18;
   Object.assign(g, (after && read(after, String.raw`${YEARS}?\s*(?=$|[,;)])`)) || read(sex ? after : note, YEARS) || {});
   return g;
+}
+
+/** ";" always; "," "/" or a space only between "… (men)" and the next range, or before "women: …". */
+function separates(text: string, i: number): boolean {
+  if (text[i] === ";") return true;
+  if (!/[,/ ]/.test(text[i])) return false;
+  const next = text.slice(i + 1).trimStart();
+  return (/\)\s*$/.test(text.slice(0, i)) && /^[\d<>≤≥]/.test(next)) || (text[i] !== " " && /^\p{L}[^:;,/]*:\s*[\d<>≤≥]/u.test(next));
 }
 
 /** Splits a cell into its alternatives; one element unless each names a group. */
@@ -54,9 +66,9 @@ export function alternatives(text: string): string[] {
     const c = text[i];
     if (c === "(") depth++;
     else if (c === ")") depth--;
-    else if (i === text.length || (c === ";" && depth <= 0)) {
+    else if (i === text.length || (depth <= 0 && separates(text, i))) {
       parts.push(text.slice(from, i).trim());
-      from = i + 1;
+      from = c === ";" || c === "," || c === "/" ? i + 1 : i;
     }
   }
   const some = parts.filter(Boolean);
@@ -87,18 +99,29 @@ export function rangeFor(range: ReferenceRange, source: string | undefined, p: P
 }
 
 /** Judges every marker by the ranges that hold for the person. */
-export function forPerson(wb: ParsedWorkbook, today?: Date): ParsedWorkbook {
+export function forPerson(wb: ParsedWorkbook, given?: Date): ParsedWorkbook {
   const p = wb.person;
-  const several = (source: string | undefined) => {
+  const several = (source: string | undefined, today?: Date) => {
     const all = source ? alternatives(source).map((x) => parseReferenceRange(x)).filter((r) => applies(groupOf(r.note), p, today)) : [];
     return all.length > 1 ? all : undefined;
   };
+  /** Calendar years in which the person was of the age the range is for. */
+  const yearsOf = (r: ReferenceRange): [number, number] | undefined => {
+    const { minAge, maxAge } = groupOf(r.note);
+    if (p.birthYear === undefined || r.kind === "none" || (minAge === undefined && maxAge === undefined)) return undefined;
+    return [p.birthYear + (minAge ?? 0), p.birthYear + (maxAge ?? 998) + 1];
+  };
   const change = (m: Marker): Marker => {
+    // An old result is judged by the age at that time.
+    const today = given ?? m.measurements.at(-1)?.date;
     const standard = rangeFor(m.standard, m.source?.standard, p, today);
     const biohacker = rangeFor(m.biohacker, m.source?.biohacker, p, today);
-    const options = m.source && { standard: several(m.source.standard), biohacker: several(m.source.biohacker) };
-    if (standard === m.standard && biohacker === m.biohacker && !options?.standard && !options?.biohacker) return m;
-    return { ...m, standard, biohacker, ...(options && { options }) };
+    const options = m.source && { standard: several(m.source.standard, today), biohacker: several(m.source.biohacker, today) };
+    const some = (y: [number, number] | undefined) => (y && m.measurements.some((x) => x.date.getFullYear() < y[0] || x.date.getFullYear() > y[1]) ? y : undefined);
+    const years = { standard: some(yearsOf(standard)), biohacker: some(yearsOf(biohacker)) };
+    const aged = years.standard || years.biohacker;
+    if (standard === m.standard && biohacker === m.biohacker && !options?.standard && !options?.biohacker && !aged) return m;
+    return { ...m, standard, biohacker, ...(options && { options }), ...(aged && { years }) };
   };
   return { ...wb, data: wb.data.map((s) => ({ ...s, markers: s.markers.map(change) })) };
 }

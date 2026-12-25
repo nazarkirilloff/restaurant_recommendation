@@ -23,7 +23,7 @@ export const MIN_PASSWORD = 12;
 export const MIN_LOGIN = 3;
 export const MAX_LOGIN = 64;
 /** Unpacked size limit: a damaged or hostile vault can't exhaust memory. */
-const MAX_PLAIN = 24 * 1024 * 1024;
+export const MAX_PLAIN = 24 * 1024 * 1024;
 const PAD = 4096;
 
 const enc = new TextEncoder();
@@ -190,9 +190,14 @@ async function pipe(b: Bytes, through: GenericTransformStream, limit = Infinity)
 
 const vaultContext = (id: string, rev: number) => `analiznyk/v1/vault/${id}/${rev}`;
 
+/** More than `openDoc` would read again. */
+export class TooLarge extends Error {}
+
 /** Encrypts any JSON value as revision `rev` of the vault. Padding hides small changes in size. */
 export async function sealDoc(key: CryptoKey, id: string, rev: number, value: unknown): Promise<string> {
-  const packed = await pipe(enc.encode(JSON.stringify(value)), new CompressionStream("gzip"));
+  const plain = enc.encode(JSON.stringify(value));
+  if (plain.length > MAX_PLAIN) throw new TooLarge();
+  const packed = await pipe(plain, new CompressionStream("gzip"));
   const padded = new Uint8Array(Math.ceil((4 + packed.length) / PAD) * PAD);
   new DataView(padded.buffer).setUint32(0, packed.length);
   padded.set(packed, 4);

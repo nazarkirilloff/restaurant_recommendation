@@ -89,6 +89,8 @@ export interface Marker {
   source?: { standard?: string; biohacker?: string };
   /** Several of those ranges could apply, because the sex or age isn't known. */
   options?: Partial<Record<RangeMode, ReferenceRange[]>>;
+  /** The range is for an age: first and last year in which the person was that old. Other results aren't judged by it. */
+  years?: Partial<Record<RangeMode, [number, number]>>;
 }
 
 export interface DataSheet {
@@ -135,7 +137,8 @@ export type ParseErrorCode =
   | "timeout";
 
 export type ParseResult =
-  | { ok: true; workbook: ParsedWorkbook }
+  /** `unread`: places with something that looks like a result but couldn't be read. */
+  | { ok: true; workbook: ParsedWorkbook; unread?: string[] }
   | {
       ok: false;
       /** Stable identifier; the UI shows a translated message for it. */

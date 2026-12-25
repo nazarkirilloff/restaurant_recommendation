@@ -42,6 +42,8 @@ interface Open {
   sync: SyncState;
   /** How many times changes from another device were merged with unsaved ones here. */
   merged: number;
+  /** The copy put aside on this device ("left/…") that `doc` contains; goes once the server has it. */
+  aside?: string;
 }
 
 export interface Deps {
@@ -78,7 +80,7 @@ export class Cabinet {
   /** Closing the page now would lose changes. */
   get atRisk(): boolean {
     const o = this.#open;
-    return o ? o.sync !== "saved" && !o.stay : !!this.#orphan && !this.#orphan.stored;
+    return o ? o.sync !== "saved" && (!o.stay || o.sync === "full") : !!this.#orphan && !this.#orphan.stored;
   }
   subscribe = (f: () => void) => {
     this.#listeners.add(f);
@@ -103,6 +105,8 @@ export class Cabinet {
         void this.pull();
         return;
       }
+      // Written by a newer version of the site, perhaps: wait without the key for the next sign-in.
+      if (copy?.sealed && !(await this.#deps.store.get(`left/${copy.id}`))) await this.#deps.store.put(`left/${copy.id}`, { id: copy.id, sealed: copy.sealed });
       if (copy) await this.#deps.store.swap("me", copy, null);
     } catch {
       /* no storage in this browser or window: sign in as usual */
@@ -195,6 +199,8 @@ export class Cabinet {
       .catch(() => {});
     this.#show();
     this.save(kept.reduce(mergeDocs, o.doc));
+    // Everything that waited here has reached the server before.
+    if (o.aside && !o.dirty) void this.#settled(o);
   }
 
   // --- saving ----------------------------------------------------------------------
@@ -241,10 +247,7 @@ export class Cabinet {
         o.rev = Number(r.rev);
         if (o.doc === doc) {
           o.dirty = false;
-          o.sync = "saved";
-          await this.#persist();
-          if (this.#open === o) this.#show();
-          return;
+          return await this.#settled(o);
         }
       } catch (e) {
         if (this.#open !== o) return;
@@ -264,19 +267,47 @@ export class Cabinet {
     const o = this.#open;
     if (!o) return this.#goodbye();
     if (this.#pushing) return;
+    await this.#gather(o);
+    if (this.#open !== o || this.#pushing) return;
     try {
       const r = await this.#call(o, `vault?rev=${o.rev}`);
       if (this.#open !== o || this.#pushing) return;
       if (typeof r.vault === "string" && !(await this.#take(o, Number(r.rev), r.vault))) return;
       if (o.dirty) await this.push();
-      else {
-        o.sync = "saved";
-        await this.#persist();
-        this.#show();
-      }
+      else await this.#settled(o);
     } catch (e) {
       if (this.#open === o) this.#failed(o, e);
     }
+  }
+
+  /** The server has everything this page knows of. Unless another tab has left something on this device: then that goes too. */
+  async #settled(o: Open) {
+    await this.#persist();
+    if (this.#open !== o) return;
+    if (o.dirty) {
+      o.sync = "saving";
+      this.#show();
+      void this.push();
+      return;
+    }
+    const { aside } = o;
+    if (aside) {
+      o.aside = undefined;
+      await this.#queue(async (disk) => void (await disk.swap(`left/${o.id}`, { id: o.id, sealed: aside }, null)));
+      if (this.#open !== o || o.dirty) return;
+    }
+    o.sync = "saved";
+    this.#show();
+  }
+  /** Before signing out: sends what can be sent, and tells whether nothing on this device would be lost. */
+  async allSent(): Promise<boolean> {
+    const o = this.#open;
+    if (!o) return true;
+    await this.#pushing;
+    await this.#gather(o);
+    await this.#persist();
+    if (o.dirty) await this.push();
+    return this.#open !== o || !o.dirty;
   }
 
   /** Joins the server's revision with what is open here. */
@@ -301,7 +332,7 @@ export class Cabinet {
 
   #failed(o: Open, e: unknown) {
     if (e instanceof ApiError && e.code === "signed_out") return this.#ended(o);
-    if (e instanceof ApiError && e.code === "too_large") o.sync = "full";
+    if (e instanceof C.TooLarge || (e instanceof ApiError && e.code === "too_large")) o.sync = "full";
     else if (o.dirty) {
       o.sync = "waiting";
       clearTimeout(this.#timer);
@@ -315,12 +346,19 @@ export class Cabinet {
     this.#open = null;
     clearTimeout(this.#timer);
     void this.#queue(async (disk) => {
-      if (o.dirty && o.stay) {
-        await disk.put(`left/${o.id}`, { id: o.id, sealed: await this.#sealCopy(o) });
-        if (this.#orphan?.id === o.id) this.#orphan.stored = true;
+      if (!o.stay) return;
+      for (let i = 0; i < 5; i++) {
+        // Another tab, maybe closed by now, may have written what this one hasn't seen.
+        const copy = await disk.get("me");
+        const saved = copy?.id === o.id ? await this.#readCopy(copy, o.key) : null;
+        const docs = [...(o.dirty ? [o.doc] : []), ...(saved?.dirty ? [saved.doc] : [])];
+        if (docs.length) {
+          await this.#putAside(disk, o, docs);
+          if (this.#orphan?.id === o.id) this.#orphan.stored = true;
+          else if (this.#state.status === "ended") this.#state = { ...this.#state, unsaved: true };
+        }
+        if (copy?.id !== o.id || (await disk.swap("me", copy, null))) return;
       }
-      const copy = await disk.get("me");
-      if (copy?.id === o.id) await disk.swap("me", copy, null);
     }).then(() => this.#state.status === "ended" && this.#show(this.#state));
     this.#show({ status: "ended", login: o.login, unsaved: o.dirty });
   }
@@ -335,8 +373,31 @@ export class Cabinet {
     this.#disk = run;
     return run;
   }
-  #sealCopy({ id, key, login, rev, dirty, doc }: Open): Promise<string> {
+  #sealCopy({ id, key, login, rev, dirty, doc }: Pick<Open, "id" | "key" | "login" | "rev" | "dirty" | "doc">): Promise<string> {
     return C.sealDoc(key, `${id}/device`, 0, { login, rev, dirty, doc });
+  }
+  /** Keeps unsent work on this device without its key, together with what already waits there. Returns the copy. */
+  async #putAside(disk: LocalStore, o: Pick<Open, "id" | "key" | "login" | "rev">, docs: VaultDoc[]): Promise<string> {
+    const there = await this.#readCopy(await disk.get(`left/${o.id}`), o.key);
+    const doc = [...docs, ...(there ? [there.doc] : [])].reduce(mergeDocs);
+    const sealed = await this.#sealCopy({ id: o.id, key: o.key, login: o.login, rev: o.rev, dirty: true, doc });
+    await disk.put(`left/${o.id}`, { id: o.id, sealed });
+    return sealed;
+  }
+  /** Joins what an ended session of this cabinet, in another tab, put aside here. */
+  #gather(o: Open): Promise<void> {
+    return this.#queue(async (disk) => {
+      const copy = await disk.get(`left/${o.id}`);
+      if (!copy?.sealed || copy.sealed === o.aside) return;
+      const there = await this.#readCopy(copy, o.key);
+      if (!there || this.#open !== o) return;
+      const joined = mergeDocs(o.doc, there.doc);
+      if (!sameDoc(joined, o.doc)) {
+        o.doc = joined;
+        o.dirty = true;
+      }
+      o.aside = copy.sealed;
+    });
   }
   async #readCopy(copy: LocalCopy | null, key: CryptoKey | undefined) {
     if (!copy?.sealed || !key) return null;
@@ -353,17 +414,25 @@ export class Cabinet {
       if (before && saved?.dirty) {
         if (before.id === o.id) left.push(saved.doc);
         // Someone else's: put aside, without the key, for when they sign in.
-        else await disk.put(`left/${before.id}`, { id: before.id, sealed: before.sealed });
+        else await this.#putAside(disk, { id: before.id, key: before.key!, login: saved.login, rev: saved.rev }, [saved.doc]);
       }
-      const aside = await this.#readCopy(await disk.get(`left/${o.id}`), o.key);
-      if (aside) left.push(aside.doc);
+      const copy = await disk.get(`left/${o.id}`);
+      const there = await this.#readCopy(copy, o.key);
+      if (there) {
+        left.push(there.doc);
+        o.aside = copy!.sealed;
+      }
       await disk.del("bye");
       if (o.stay) {
         const all = { ...o, doc: left.reduce(mergeDocs, o.doc), dirty: left.length > 0 };
         // Storage may be full or forbidden: the cabinet still works, only from the server.
-        await disk.put("me", { id: o.id, key: o.key, sealed: await this.#sealCopy(all) }).catch(() => (o.stay = false));
-      } else await disk.del("me");
-      await disk.del(`left/${o.id}`);
+        await this.#sealCopy(all).then((sealed) => disk.put("me", { id: o.id, key: o.key, sealed })).catch(() => (o.stay = false));
+      }
+      if (!o.stay) {
+        // Until the server has it, unsent work stays here without its key.
+        if (before?.id === o.id && saved?.dirty) o.aside = await this.#putAside(disk, o, [saved.doc]).catch(() => undefined);
+        await disk.del("me");
+      }
     });
     return left;
   }

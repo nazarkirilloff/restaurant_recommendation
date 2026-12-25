@@ -4,26 +4,28 @@
 // a target "<70 mg/dL" beside "<3.0 mmol/L", and "1,100" can mean 1100 or 1.1.
 // What can't be brought together gets no verdict, never a guess.
 import type { CellValue, Marker, Measurement, ParsedWorkbook, ReferenceRange } from "../types";
-import { rangeUnit } from "./parseReferenceRange";
-import { parseValue } from "./parseValue";
-import { conversionFactor, parseUnit } from "./unitMath";
+import { parseReferenceRange, rangeUnit } from "./parseReferenceRange";
+import { MARK_AFTER_UNIT, parseValue } from "./parseValue";
+import { conversionFactor, otherUnit, parseUnit } from "./unitMath";
 
 /** A unit the portal can compute with, so that a mismatch is a fact and not a spelling. */
 const knownUnit = (u: string | undefined): u is string => !!u && !(parseUnit(u)?.dim.startsWith("=") ?? true);
 
-/** Factor from one unit to another; 1 when either is missing or unfamiliar; null when they can't be converted. */
+/** Factor from one unit to another; 1 when either is missing; null when they can't be converted. */
 export function factorBetween(from: string | undefined, to: string | undefined, nameEn: string): number | null {
-  if (!knownUnit(from) || !knownUnit(to)) return 1;
+  if (!from || !to || from === to) return 1;
   const k = conversionFactor(from, to, nameEn);
   return k !== null && Math.abs(k - 1) < 1e-9 ? 1 : k;
 }
 export const four = (n: number) => Number(n.toPrecision(4));
 
 const WITH_UNIT = /^((?:<=|>=|[<>≤≥])?\s*[+-]?\d+(?:[.,]\d+)?)\s*([^\d\s()].*)$/;
-/** "0.9 mg/dL" → ["0.9", "mg/dL"]; null for anything without a unit the portal knows. */
+/** "0.9 mg/dL" → ["0.9", "mg/dL"]; null for anything without a unit: "5.6 high". */
 export function ownUnit(raw: string): [number: string, unit: string] | null {
-  const m = WITH_UNIT.exec(raw.trim());
-  return m && knownUnit(m[2]) ? [m[1], m[2]] : null;
+  const m = WITH_UNIT.exec(raw.trim().replace(MARK_AFTER_UNIT, ""));
+  // Not "15-20 в п/з".
+  if (!m || /^[-–—]/.test(m[2])) return null;
+  return (knownUnit(m[2]) || /\p{L}\/\p{L}/u.test(m[2])) ? [m[1], m[2]] : null;
 }
 
 /** A result in the marker's unit; as plain text (so without a verdict) if its own unit doesn't fit. */
@@ -38,6 +40,30 @@ export function times(m: Measurement, k: number): Measurement {
   if (k === 1 || (m.value.kind !== "number" && m.value.kind !== "operator")) return m;
   const raw = `${m.value.kind === "operator" ? m.value.op : ""}${four(m.value.numeric * k)}`;
   return { ...m, raw, value: parseValue(raw) };
+}
+
+/** A result with its unit written out, for a place where the unit would be lost: "14.5" → "14.5 g/dL". */
+export function withUnit(m: Measurement, unit: string | undefined): Measurement {
+  if (!knownUnit(unit) || ownUnit(m.raw) || (m.value.kind !== "number" && m.value.kind !== "operator")) return m;
+  const raw = [`${m.raw.trim()} ${unit}`, `${m.value.kind === "operator" ? m.value.op : ""}${m.value.numeric} ${unit}`].find(ownUnit);
+  return raw ? { ...m, raw, value: parseValue(raw) } : m;
+}
+
+/**
+ * Whether results without any unit can be taken as given in the unit of `range`:
+ * they are of its size, and wouldn't be if they were in the marker's other common unit.
+ */
+export function likelyIn(range: ReferenceRange, nameEn: string, results: Measurement[]): boolean {
+  const unit = rangeUnit(range);
+  if (!knownUnit(unit)) return true;
+  const lo = "low" in range ? range.low / 5 : -Infinity;
+  const hi = "high" in range ? range.high * 5 : Infinity;
+  const own = results.flatMap((x) => (!ownUnit(x.raw) && (x.value.kind === "number" || x.value.kind === "operator") ? [x.value.numeric] : []));
+  if (!own.length) return true;
+  const fits = (k: number) => own.every((n) => n * k >= lo && n * k <= hi);
+  const other = otherUnit(unit, nameEn);
+  const k = other && conversionFactor(other, unit, nameEn);
+  return fits(1) && !(k && fits(k));
 }
 
 function rangeTimes(r: ReferenceRange, k: number, unit: string): ReferenceRange {
@@ -63,7 +89,12 @@ function rangeTimes(r: ReferenceRange, k: number, unit: string): ReferenceRange 
 }
 
 // --- "1,100" -----------------------------------------------------------------------
-export type Comma = "decimal" | "grouping" | null;
+type Reading = "decimal" | "grouping" | null;
+/** What a comma means in a file: in its ranges, which one author wrote, and in its results, which may be typed later. */
+export interface Comma {
+  ranges: Reading;
+  results: Reading;
+}
 const GROUP = /^([<>≤≥]=?\s*)?[1-9]\d{0,2},\d{3}$/;
 
 /** How this file writes numbers, told by the texts that leave no doubt. */
@@ -72,21 +103,27 @@ export function commaOf(wb: ParsedWorkbook): Comma {
   let comma = false;
   const look = (text: string) => {
     dot ||= /\d\.\d/.test(text);
-    comma ||= /(?<!\d)0,\d|\d,\d{1,2}(?!\d)/.test(text);
+    comma ||= COMMA.test(text);
   };
   for (const s of wb.data) {
     for (const m of s.markers) {
       look(m.source?.standard ?? m.standard.raw);
       look(m.source?.biohacker ?? m.biohacker.raw);
-      m.measurements.forEach((x) => look(x.raw));
     }
   }
-  return dot === comma ? null : comma ? "decimal" : "grouping";
+  // A dot in a result says nothing: cells that hold numbers always come with one.
+  const typed = comma || wb.data.some((s) => s.markers.some((m) => m.measurements.some((x) => COMMA.test(x.raw))));
+  const say = (d: boolean, c: boolean): Reading => (d === c ? null : c ? "decimal" : "grouping");
+  return { ranges: say(dot, comma), results: say(dot, typed) };
 }
+const COMMA = /(?<!\d)0,\d|\d,\d{1,2}(?!\d)/;
 
-const inside = (n: number, lo: number | undefined, hi: number | undefined) => (lo === undefined || n >= lo) && (hi === undefined || n <= hi);
+/** "1.500–4.500" beside a result of 3000: here the dot separates thousands. */
+const DOTTED = /(?<![\d.,])[1-9]\d{0,2}\.\d{3}(?![\d.,])/;
 
 function plainRange(r: ReferenceRange, comma: Comma, seen: number[]): ReferenceRange {
+  const top = "high" in r ? r.high : "low" in r ? r.low : 0;
+  if (seen.length && DOTTED.test(r.raw) && seen.every((n) => n > top * 50)) return { kind: "none", raw: r.raw, unit: rangeUnit(r), note: r.note, unclear: true };
   if (!("grouped" in r) || !r.grouped) return r;
   const { grouped, ...decimal } = r;
   const thousands = { ...decimal, ...grouped } as ReferenceRange;
@@ -97,18 +134,58 @@ function plainRange(r: ReferenceRange, comma: Comma, seen: number[]): ReferenceR
     if (near(r.low, r.high)) return decimal;
     if (near(grouped.low ?? r.low, grouped.high ?? r.high)) return thousands;
   }
-  if (comma) return comma === "decimal" ? decimal : thousands;
+  if (comma.ranges) return comma.ranges === "decimal" ? decimal : thousands;
   return seen.length ? { kind: "none", raw: r.raw, unit: r.unit, note: r.note, unclear: true } : decimal;
 }
 
-function plainValue(m: Measurement, comma: Comma): Measurement {
-  if (!GROUP.test(m.raw.trim()) || comma === "decimal") return m;
-  if (comma === null) return { ...m, value: { kind: "qualitative", text: m.raw } };
+/** "1,100" or "1,100 pg/mL": can be read in two ways. */
+const doubtful = (raw: string) => GROUP.test((ownUnit(raw)?.[0] ?? raw).trim());
+
+/** Null: nobody can tell which number it is. `range` is in the result's unit. */
+function plainValue(m: Measurement, comma: Comma, range?: ReferenceRange): Measurement | null {
+  if (!doubtful(m.raw)) return m;
   const raw = m.raw.replace(",", "");
-  return { ...m, raw, value: parseValue(raw) };
+  const thousands: Measurement = { ...m, raw, value: parseValue(raw) };
+  const usual = comma.results && (comma.results === "decimal" ? m : thousands);
+  if (range?.kind !== "between") return usual;
+  // A range with two limits tells: "1,018" beside 1.005–1.030, "1,100" beside 200–900.
+  const n = (x: Measurement) => ("numeric" in x.value ? x.value.numeric : NaN);
+  const near = (x: Measurement) => n(x) >= range.low / 5 && n(x) <= range.high * 5;
+  const fits = [m, thousands].filter(near);
+  if (!usual) return fits.length === 1 ? fits[0] : null;
+  if (near(usual) || !fits.length) return usual;
+  return n(fits[0]) >= range.low && n(fits[0]) <= range.high ? fits[0] : null;
 }
 
-export function comparableMarker(m: Marker, comma: Comma = null): Marker {
+/** A result multiplied by `k` to come from `unit` to another one; if its number can be read in two ways, with its unit instead. */
+export function brought(m: Measurement, k: number, unit: string | undefined, comma: Comma): Measurement {
+  // A result that carries its own unit is converted when it's shown.
+  if (k === 1 || ownUnit(m.raw)) return m;
+  const plain = plainValue(m, comma);
+  return plain ? times(plain, k) : withUnit(m, unit);
+}
+
+/** The same workbook with "1,100" written as this file means it, so that it can stand beside a file that means the other. */
+export function plainNumbers(wb: ParsedWorkbook, comma: Comma): ParsedWorkbook {
+  const plain = (s: string, by = comma.ranges) => (by ? s.replace(/(?<![\d.,])([1-9]\d{0,2}),(\d{3})(?![\d.,])/g, by === "grouping" ? "$1$2" : "$1.$2") : s);
+  const range = (r: ReferenceRange) => (plain(r.raw) === r.raw ? r : parseReferenceRange(plain(r.raw)));
+  const result = (x: Measurement) => plain(x.raw, comma.results);
+  return {
+    ...wb,
+    data: wb.data.map((s) => ({
+      ...s,
+      markers: s.markers.map((m) => ({
+        ...m,
+        standard: range(m.standard),
+        biohacker: range(m.biohacker),
+        ...(m.source && { source: Object.fromEntries(Object.entries(m.source).map(([k, v]) => [k, v && plain(v)])) }),
+        measurements: m.measurements.map((x) => (doubtful(x.raw) ? { ...x, raw: result(x), value: parseValue(result(x)) } : x)),
+      })),
+    })),
+  };
+}
+
+export function comparableMarker(m: Marker, comma: Comma = { ranges: null, results: null }): Marker {
   const seen = m.measurements.flatMap((x) => (x.value.kind === "number" && !GROUP.test(x.raw) ? [x.value.numeric] : []));
   const fix = (r: ReferenceRange) => plainRange(r, comma, seen);
   const standard = fix(m.standard);
@@ -121,9 +198,9 @@ export function comparableMarker(m: Marker, comma: Comma = null): Marker {
   };
   biohacker = toStandard(biohacker);
   const measurements = m.measurements.map((x) => {
-    // "1,02" is a decimal either way; "1,020" is one too if it fits the range as it is.
-    const clear = comma === null && "low" in standard && x.value.kind === "number" && inside(x.value.numeric, standard.low, "high" in standard ? standard.high : undefined);
-    return inUnit(clear ? x : plainValue(x, comma), unit, m.nameEn);
+    const own = ownUnit(x.raw)?.[1];
+    const plain = plainValue(x, comma, factorBetween(own, rangeUnit(standard), m.nameEn) === 1 ? standard : undefined);
+    return plain ? inUnit(plain, unit, m.nameEn) : { ...x, value: { kind: "qualitative" as const, text: x.raw } };
   });
   const options = m.options && { standard: m.options.standard?.map(fix), biohacker: m.options.biohacker?.map((r) => toStandard(fix(r))) };
   const shown = standard.kind === "none" && !standard.unit && unit ? { ...standard, unit } : standard;

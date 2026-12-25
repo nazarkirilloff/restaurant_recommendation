@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, type FormEvent, type ReactNode } from "react";
+import { lazy, Suspense, useLayoutEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useApp, type Dialog } from "../app/store";
 import { useI18n } from "../i18n/I18n";
 import { downloadFile } from "../lib/exportInBrowser";
@@ -8,7 +8,7 @@ import { comparePair } from "../lib/history";
 import { calendarFile, overdue } from "../lib/retest";
 import { needsLook } from "../lib/rows";
 import { showDate, showName, showUnit, showValue, unitOf } from "../lib/show";
-import type { Person } from "../types";
+import type { ParsedWorkbook, Person } from "../types";
 import { Icon } from "../ui/marks";
 import { Check, Modal, Segmented, VerdictLine } from "../ui/parts";
 
@@ -31,22 +31,47 @@ function Body({ d }: { d: Dialog }) {
     case "retest": return <RetestDialog />;
     case "privacy": return <PrivacyDialog />;
     case "compare": return <CompareDialog a={d.a} b={d.b} />;
-    case "editor": return file && <ResultsEditor key={`${d.sheet}${d.date}`} workbook={file} sheet={d.sheet} date={d.date} query={d.query} onSave={(from, wb) => { commit(from, wb); close(); }} onClose={close} />;
+    case "editor": return file && <ResultsEditor key={`${d.sheet}${d.date}${d.nth}`} workbook={file} sheet={d.sheet} date={d.date} nth={d.nth} query={d.query} onSave={(from, wb) => { commit(from, wb); close(); }} onClose={close} />;
     case "pdf": return <PdfImport file={d.file} onClose={close} />;
     case "clash": {
       const dates = d.dates.slice(0, 3).map((x) => showDate(x, t)).join(", ") + (d.dates.length > 3 ? "…" : "");
-      return <Ask title={t.ui.add.same} text={t.ui.add.sameText(d.n, dates)} no={t.ui.add.keep} onNo={() => add(d.add, "old")} yes={t.ui.add.replace} onYes={() => add(d.add, "new")} />;
+      return <Ask title={t.ui.add.same} text={t.ui.add.sameText(d.n, dates)} no={t.ui.add.keep} onNo={() => add(d.add, { prefer: "old", to: d.to })} yes={t.ui.add.replace} onYes={() => add(d.add, { prefer: "new", to: d.to })} onClose={d.only ? () => window.confirm(t.editor.discard) && close() : close} />;
     }
-    case "offer": return <Ask title={t.ui.acc.addTitle} text={t.ui.acc.addText} no={t.ui.acc.addNo} yes={t.ui.acc.addYes} onYes={() => add(d.wb)} />;
+    case "offer": return <Offer wb={d.wb} />;
     case "ask": return <Ask title={d.title} text={d.text} no={d.no} yes={d.yes} danger onYes={() => { close(); d.run(); }} />;
   }
 }
 
+/** Signed in with results on the screen: which profile are they for? */
+function Offer({ wb }: { wb: ParsedWorkbook }) {
+  const { t, ask, add, addTo, people, person } = useApp();
+  const [who, setWho] = useState(person);
+  const id = people.some((p) => p.id === who) ? who : person;
+  return (
+    <Modal title={t.ui.acc.addTitle} onClose={() => window.confirm(t.editor.discard) && ask(null)} foot={
+      <><button type="button" className="bt b2" onClick={() => ask(null)}>{t.ui.acc.addNo}</button><button type="button" className="bt b3" onClick={() => (id ? addTo(id, wb) : add(wb))}>{t.ui.acc.addYes}</button></>
+    }>
+      <p>{t.ui.acc.addText}</p>
+      {people.length > 0 && <label className="fd">{t.ui.data.profile}<select className="in" value={id} onChange={(e) => setWho(e.target.value)}>{people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
+    </Modal>
+  );
+}
+
+/** Closes a dialog about one person when another device deletes them: the next profile isn't who it was opened for. */
+function useSamePerson(): boolean {
+  const { person, ask } = useApp();
+  const [who] = useState(person);
+  useLayoutEffect(() => {
+    if (person !== who) ask(null);
+  }, [person, who, ask]);
+  return person === who;
+}
+
 /** A question with two answers; Escape changes nothing. */
-function Ask({ title, text, yes, no, onYes, onNo, danger = false }: { title: string; text: string; yes: string; no: string; onYes: () => void; onNo?: () => void; danger?: boolean }) {
+function Ask({ title, text, yes, no, onYes, onNo, onClose, danger = false }: { title: string; text: string; yes: string; no: string; onYes: () => void; onNo?: () => void; onClose?: () => void; danger?: boolean }) {
   const { ask } = useApp();
   return (
-    <Modal title={title} onClose={() => ask(null)} foot={
+    <Modal title={title} onClose={onClose ?? (() => ask(null))} foot={
       <><button type="button" className="bt b2" onClick={onNo ?? (() => ask(null))}>{no}</button><button type="button" className={danger ? "bt bd" : "bt b3"} onClick={onYes}>{yes}</button></>
     }><p>{text}</p></Modal>
   );
@@ -92,7 +117,8 @@ function PersonDialog() {
   const { t, ask, file, commit } = useApp();
   const [sex, setSex] = useState<string>(file?.person?.sex ?? "");
   const [year, setYear] = useState(file?.person?.birthYear ? String(file.person.birthYear) : "");
-  if (!file) return null;
+  const same = useSamePerson();
+  if (!file || !same) return null;
   const save = (e: FormEvent) => {
     e.preventDefault();
     commit(file, { ...file, person: { ...(sex && { sex: sex as Person["sex"] }), ...(year && { birthYear: Number(year) }) } });
@@ -112,7 +138,8 @@ function EventsDialog() {
   const { t, ask, file, commit } = useApp();
   const [day, setDay] = useState(isoDay(new Date()));
   const [text, setText] = useState("");
-  if (!file) return null;
+  const same = useSamePerson();
+  if (!file || !same) return null;
   const date = parseDateText(day);
   const set = (events: typeof file.events) => commit(file, { ...file, events });
   const add = (e: FormEvent) => {
@@ -162,7 +189,7 @@ function RetestDialog() {
       {items.length === 0 ? <p className="mu">{t.retest.none}</p> : (
         <>
           <ul className="rowz scroll" tabIndex={0} aria-label={t.retest.title}>
-            {items.map((i, k) => <li key={k}><span className="grow">{showName(i.marker, lang)}{needsLook(i.verdict) && <VerdictLine v={i.verdict} size={11} />}</span><span className="mu">{t.retest.since(showDate(i.last, t))}</span></li>)}
+            {items.map((i, k) => <li key={k}><span className="grow">{showName(i.marker, lang)}{needsLook(i.verdict) && <VerdictLine v={i.verdict} source={i.source} size={11} />}</span><span className="mu">{t.retest.since(showDate(i.last, t))}</span></li>)}
           </ul>
           <div className="flds">
             <label className="fd">{t.retest.remind}<input className="in" type="date" min={plus(1)} max="2100-12-31" value={day} onChange={(e) => setDay(e.target.value)} /></label>

@@ -1,14 +1,14 @@
 // How markers moved over time: used by the dynamics screen and the archive.
 import type { Marker, Measurement, ParsedWorkbook, RangeMode, ReferenceRange } from "../types";
 import { isoDay } from "./dates";
-import { highOf, isNumeric, isOff, judge, lowOf, type Row, type Verdict } from "./rows";
+import { highOf, isNumeric, isOff, judgeOn, lowOf, type Row, type Verdict } from "./rows";
 
 export interface Point {
   m: Measurement;
   verdict: Verdict;
 }
 export const history = (marker: Marker, mode: RangeMode, from?: Date): Point[] =>
-  marker.measurements.filter((m) => !from || m.date >= from).map((m) => ({ m, verdict: judge(m.value, marker, mode) }));
+  marker.measurements.filter((m) => !from || m.date >= from).map((m) => ({ m, verdict: judgeOn(m, marker, mode) }));
 
 /** Distance to the nearest limit, in % of that limit; negative outside. */
 export function room(v: number, range: ReferenceRange): number | null {
@@ -89,7 +89,7 @@ export function analyses(wb: ParsedWorkbook, mode: RangeMode): Analysis[] {
         days.set(day, a);
         if (!a.sheets.includes(s.name)) a.sheets.push(s.name);
         a.total++;
-        const { tone } = judge(m.value, marker, mode);
+        const { tone } = judgeOn(m, marker, mode);
         if (tone === "ok" || tone === "high" || tone === "low") a[tone]++;
         else a.other++;
       }
@@ -114,8 +114,8 @@ export function comparePair(wb: ParsedWorkbook, rows: Row[], mode: RangeMode, a:
   return wb.data.flatMap((s) =>
     s.markers.flatMap((marker): Pair[] => {
       const on = (day: string): Point | null => {
-        const m = marker.measurements.find((x) => isoDay(x.date) === day);
-        return m ? { m, verdict: judge(m.value, marker, mode) } : null;
+        const m = marker.measurements.filter((x) => isoDay(x.date) === day).at(-1);
+        return m ? { m, verdict: judgeOn(m, marker, mode) } : null;
       };
       const x = on(a);
       const y = on(b);

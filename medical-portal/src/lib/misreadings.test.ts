@@ -1,0 +1,140 @@
+// Ways of writing that once led to a false verdict. Each is either judged
+// correctly or not judged at all ("none").
+import * as XLSX from "xlsx";
+import { describe, expect, it } from "vitest";
+import type { ParsedWorkbook, Person, RangeMode } from "../types";
+import { comparable } from "./comparable";
+import { isoDay } from "./dates";
+import { resultOn, setResults } from "./edit";
+import { comparePair, courses, history } from "./history";
+import { readLabReport, type TextItem } from "./labReport";
+import { parseBytes } from "./parseFile";
+import { forPerson } from "./person";
+import { buildRows, needsLook } from "./rows";
+
+type Cell = string | number | XLSX.CellObject;
+function read(rows: Cell[][], book: Partial<XLSX.WorkBook> = {}) {
+  const ws = XLSX.utils.aoa_to_sheet(rows.map((r) => r.map((c) => (typeof c === "object" ? null : c))));
+  rows.forEach((r, i) => r.forEach((c, j) => typeof c === "object" && (ws[XLSX.utils.encode_cell({ r: i, c: j })] = c)));
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "Blood");
+  Object.assign(wb, book);
+  const p = parseBytes("x.xlsx", XLSX.write(wb, { type: "array", bookType: "xlsx" }));
+  if (!p.ok) throw new Error(p.code);
+  return p;
+}
+const rowsOf = (wb: ParsedWorkbook, person: Person = {}, mode: RangeMode = "standard") => buildRows(comparable(forPerson({ ...wb, person })), mode);
+const file = (name: string, range: string, value: Cell, bio = "") => read([["Marker EN", "Category", "Reference", "Biohacker Range", "2025-01-05"], [name, "c", range, bio, value]]).workbook;
+const tone = (range: string, value: Cell, name = "X", person?: Person) => rowsOf(file(name, range, value), person)[0]?.verdict.tone ?? "no result";
+
+describe("ranges", () => {
+  it.each([
+    ["<1 000 pg/mL", 450, "ok"], ["200–1 100 pg/mL", 1250, "high"], ["150 000–400 000", 250000, "ok"],
+    ["(3.9–5.6)", 7, "high"], ["[3.9–5.6]", 7, "high"], ["3.9−5.6", 7, "high"], ["4.0%–5.6%", 5, "ok"], ["3,9 до 5,6", 7, "high"], ["не вище 5", 7, "high"], ["less than 5", 7, "high"], ["> або = 40", 30, "low"],
+    ["> 18 years: 0.4–4.0 mIU/L", 2.1, "ok"], ["<1.0 negative", 3.2, "found"], ["<1.0 S/CO negative", 0.3, "ok"], ["<5.2 desirable", 4, "ok"],
+    ["<10^5 CFU/mL", 1000, "none"], ["12–233 (follicular); 41–1000 (ovulation)", 500, "none"], ["<200 mg/dL optimal, 200–239 borderline", 150, "none"], ["130–170 men; 120–150 women", 125, "none"],
+    ["1.500–4.500", 3000, "none"], ["<1.000", 450, "none"], ["1.005–1.030", 1.04, "high"],
+  ])("%s with %s: %s", (range, value, want) => expect(tone(range, value)).toBe(want));
+
+  it("takes the range of the person, however the groups are separated", () => {
+    for (const range of ["130–170 g/L (men), 120–150 g/L (women)", "130–170 (ч) / 120–150 (ж)", "130–170 (men) 120–150 (women)", "ч: 130–170; ж: 120–150", "130–170 (men); 120–150 (women); 110–140 (children)"]) {
+      expect(tone(range, 125, "Hemoglobin", { sex: "female", birthYear: 1985 })).toBe("ok");
+      expect(tone(range, 125, "Hemoglobin", { sex: "male", birthYear: 1985 })).toBe("low");
+    }
+  });
+  it("keeps units with digits in them", () => {
+    for (const unit of ["10^9/L", "x10⁹/L", "10*9/л", "×10^9/л", "mL/min/1.73 m²", "мл/хв/1,73 м2", "mg/24 h", "CFU/100 mL"]) expect(tone(`4–10 ${unit}`, 12)).toBe("high");
+  });
+});
+
+describe("results", () => {
+  it.each([
+    ["7*", "high"], ["7 ↑", "high"], ["↑7", "high"], ["7,0 (H)", "high"], ["7.0 mmol/L H", "high"], ["7,0 ммоль/л*", "high"], ["1 234", "high"], ["7/8", "none"], ["~7", "none"],
+  ])("%s", (value, want) => expect(tone("3.9–5.6 mmol/L", value)).toBe(want));
+  it.each([
+    ["4.0–5.6 %", "38 mmol/mol", "none"], ["<30 mg/g", "5 mg/mmol", "none"], ["4–10 10^9/L", "6500 /µL", "ok"], ["4–10 10^9/L", "6.5 Г/л", "ok"], ["≥60 mL/min", ">90 mL/min", "ok"],
+    ["<500 ng/mL", "1,234 ng/mL", "none"], ["200–2000 pg/mL", "1,234 pg/mL", "ok"], ["0–5", "15-20 в п/з", "high"], ["0–5 /HPF", "відсутні", "ok"],
+    ["Negative", "Negative (0.2)", "ok"], ["Negative", "не знайдено", "ok"], ["Normal", "норма", "ok"], ["Yellow", "жовтий", "ok"], ["Light yellow to yellow", "жовта", "ok"], ["від світло-жовтого до жовтого", "солом'яний", "ok"],
+    ["Light yellow to yellow", "темно-жовта", "odd"], ["Clear", "каламутна", "odd"], ["Single per HPF", "поодинокі в полі зору", "ok"], ["<0.14 g/L", "not detected", "ok"], ["Negative", "позитивний", "odd"],
+  ])("%s with %s: %s", (range, value, want) => expect(tone(range, value)).toBe(want));
+
+  it("shows IgG after common infections quietly, and everything else on the overview", () => {
+    const look = (name: string) => needsLook(rowsOf(file(name, "<10 IU/mL (negative)", 85))[0].verdict);
+    expect(["CMV IgG", "Краснуха IgG", "H. pylori IgG"].map(look)).toEqual([false, false, false]);
+    expect(["Anti-HCV IgG", "Treponema pallidum IgG", "HIV IgG/IgM", "Anti-CCP IgG", "Toxoplasma IgM / IgG"].map(look)).toEqual([true, true, true, true, true]);
+  });
+  it("reads a comma by the range, not by what was typed elsewhere", () => {
+    const two = (range: string, value: Cell, other: Cell) => {
+      const { workbook } = read([["Marker EN", "Category", "Reference", "2025-01-05"], ["TSH", "c", "0.4–4.0", other], ["X", "c", range, value]]);
+      return rowsOf(workbook)[1].verdict.tone;
+    };
+    expect(two("1.005–1.030", "1,018", 2.1)).toBe("ok");
+    expect(two("<1,000 pg/mL", 450, 2.1)).toBe("ok");
+    expect(two("<1,000 pg/mL", 450, "2,4")).toBe("ok");
+    expect(two("200–900", "1,100", "2,4")).toBe("high");
+    expect(tone("до 1,030", 1.035)).toBe("none");
+  });
+});
+
+describe("cells of a spreadsheet", () => {
+  const head = ["Marker EN", "Reference", "2024-01-05", "2025-01-05"];
+  it("leaves out error cells, and names results that turned into dates", () => {
+    const p = read([head, ["HDL", "35–60", 50, { t: "e", v: 42 }], ["Glucose", "3.9–6.1", 5, { t: "n", v: 45813, z: "d-mmm" }]]);
+    expect(p.workbook.data[0].markers.map((m) => m.measurements.map((x) => x.raw))).toEqual([["50"], ["5"]]);
+    expect(p.unread).toHaveLength(1);
+    expect(p.unread![0]).toMatch(/^Glucose, 2025-01-05/);
+  });
+  it("reads percent cells as the range means them", () => {
+    expect(tone("0.40–0.50", { t: "n", v: 0.45, z: "0%" })).toBe("ok");
+    expect(tone("40–50", { t: "n", v: 0.45, z: "0%" })).toBe("ok");
+    expect(tone("40–50 %", { t: "n", v: 45, z: '0"%"' })).toBe("ok");
+  });
+  it("reads dates in headings, and names columns it can't read", () => {
+    for (const h of ["11.03.25", "2025/03/11", "2025.03.11", "11-03-2025", "11.03.2025 р.", "11.03.2025 Synevo", "Synevo, 11.03.2025"]) {
+      const { workbook, unread } = read([["Marker EN", "Reference", h], ["ALT", "<41", 90]]);
+      expect([h, isoDay(workbook.data[0].markers[0].measurements[0].date), unread]).toEqual([h, "2025-03-11", undefined]);
+    }
+    expect(read([["Marker EN", "№ 2", "2025-01-05", "Mar 2025"], ["ALT", "x", 30, 90]]).unread).toEqual(["Blood: Mar 2025"]);
+  });
+  it("knows workbooks that count days from 1904", () => {
+    const { workbook } = read([["Marker EN", { t: "n", v: 43538, z: "dd.mm.yyyy" }], ["ALT", 30]], { Workbook: { WBProps: { date1904: true } } });
+    expect(isoDay(workbook.data[0].dates[0])).toBe("2023-03-15");
+  });
+  it("accepts headings in Ukrainian only, and a column of units", () => {
+    const { workbook } = read([["Показник", "Од. вим.", "Норма", "2025-01-05"], ["Глюкоза", "ммоль/л", "3,9–5,6", "7"]]);
+    expect(workbook.data[0].markers[0]).toMatchObject({ nameEn: "Глюкоза", standard: { unit: "ммоль/л" } });
+  });
+});
+
+describe("PDF", () => {
+  const pdf = (cells: string[]) => readLabReport([cells.map((text, i): TextItem => ({ text, x: i * 150, y: 10, w: 60, h: 10 }))]).rows[0];
+  it("never takes the limit for the result", () => {
+    expect(pdf(["D-димер", "1 250", "нг/мл", "< 500"])).toMatchObject({ value: "1250", range: "< 500" });
+    expect(pdf(["АСТ", "88 (H)", "Од/л", "< 40"])).toMatchObject({ value: "88", range: "< 40" });
+    expect(pdf(["Anti-HCV", "сумнівно", "S/CO", "< 1.0"])).toMatchObject({ value: "", range: "< 1.0" });
+    expect(pdf(["D-димер 1 250 нг/мл 0 - 500"])).toMatchObject({ value: "" });
+    expect(pdf(["Феритин", "450", "нг/мл", "30 - 1 000"])).toMatchObject({ value: "450", range: "30 - 1000" });
+  });
+});
+
+describe("history", () => {
+  it("doesn't judge a childhood result by the adult range", () => {
+    const { workbook } = read([["Marker EN", "Reference", "2015-01-05", "2025-01-05"], ["ALP", "100–400 (<18 years); 40–130 (18+ years)", 300, 90]]);
+    const rows = rowsOf(workbook, { birthYear: 2003 });
+    expect(history(rows[0].marker, "standard").map((p) => p.verdict.tone)).toEqual(["none", "ok"]);
+    expect(courses(rows).returned).toEqual([]);
+  });
+  it("shows a missed medical range although the target can't be judged", () => {
+    const [r] = rowsOf(file("X", "<3", 4, "1–2 (men); 1–4 (women)"), {}, "biohacker");
+    expect(r).toMatchObject({ source: "standard", verdict: { tone: "high", medical: true } });
+  });
+  it("corrects the second result of one day, and compares the last ones", () => {
+    const { workbook } = read([["Marker EN", "Reference", "2024-01-05", "2025-01-05", "2025-01-05"], ["Cortisol", "100–600", 200, 300, 800]]);
+    const day = new Date(2025, 0, 5);
+    const m = workbook.data[0].markers[0];
+    expect([resultOn(m, day), resultOn(m, day, 1)]).toEqual(["300", "800"]);
+    const next = setResults(workbook, "Blood", day, [{ marker: 0, text: "500", nth: 1 }]);
+    expect(next.data[0].markers[0].measurements.map((x) => x.raw)).toEqual(["200", "300", "500"]);
+    expect(comparePair(workbook, rowsOf(workbook), "standard", "2024-01-05", "2025-01-05")[0].b.m.raw).toBe("800");
+  });
+});

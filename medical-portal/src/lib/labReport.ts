@@ -69,7 +69,7 @@ export function toLines(items: TextItem[]): Line[] {
 }
 
 const NUM = String.raw`\d+(?:[.,]\d+)?`;
-const FLAG = String.raw`(?:\s*(?:\*+|[↑↓▲▼]+|[HLНВ]{1,2}|\+(?=\s|$)))?`;
+const FLAG = String.raw`(?:\s*(?:\*+|[↑↓▲▼]+|\((?:[HLНВ]{1,2}|\*+|[↑↓]+)\)|[HLНВ]{1,2}(?!\p{L})|\+(?=\s|$)))?`;
 const UNIT_START = String.raw`(?:%|[µμ]|[munpf]?(?:mol|g|IU|U)\/|mm\/|fL|pg|x?\s*10[\^*⁰-⁹¹²³]|×|[мнпф]?к?(?:моль|г|МО|Од|ОД)\/|мм\/|фл|пг|S\/CO)`;
 const RANGE = String.raw`(?:[<>≤≥]=?\s*${NUM}|${NUM}\s*[-–—]\s*${NUM}|(?:до|від|up to|менше|більше|не більше|не менше)\s+${NUM}(?:\s+до\s+${NUM})?)`;
 const WORDS = String.raw`(?:не виявлен[оіаий]*|не знайден[оіаий]*|виявлен[оіаий]*|відсутн[ійяє]+|негативн[ийае]+|позитивн[ийае]+|сліди|прозор[аий]+|каламутн[аий]+|світло-жовт[аий]+|солом['’]?яно-жовт[аий]+|жовт[аий]+|поодинок[ійе]+|not detected|detected|negative|positive|trace|clear|cloudy|(?:light |pale )?yellow|normal|норма)`;
@@ -103,11 +103,22 @@ const looksLikeUnit = (text: string) => {
   return !!u && !u.dim.startsWith("=") ? true : new RegExp(`^${UNIT_START}`, "i").test(text);
 };
 
-function readRow(cells: string[]): Omit<ReportRow, "section"> | null {
+/** "1 250" → "1250" */
+const joined = (text: string) => text.replace(/(?<![\d.,\p{L}])([1-9]\d{0,2})((?: \d{3})+)(?![\d.,]*\d)/gu, (_, a: string, b: string) => a + b.replace(/ /g, ""));
+
+function readRow(given: string[]): Omit<ReportRow, "section"> | null {
+  let cells = [given[0], ...given.slice(1).map(joined)];
+  /** Something in the row may be the result but wasn't understood: then a lone "< 500" is the range, not the result. */
+  let missed = false;
   if (cells.length === 1) {
     const m = ONE_CELL_RE.exec(cells[0]);
     if (!m) return null;
     cells = [m[1], m[2], m[3], m[4]];
+    // "D-димер 1 250 нг/мл": 250 or 1250? "Вітамін B 12 450": 450 or 12450?
+    if (/\s\d{1,3}$/.test(m[1]) && /^\d{3}(?!\d)/.test(m[2])) {
+      cells = [m[1].replace(/\s\d{1,3}$/, ""), m[3], m[4]];
+      missed = true;
+    }
   }
   const name = cells[0].replace(/^\d{1,3}[.)]\s+/, "").replace(/[:*\s]+$/, "");
   if ((name.match(/\p{L}/gu) ?? []).length < 2 || name.length > 90 || NOT_A_MARKER.test(name)) return null;
@@ -136,11 +147,15 @@ function readRow(cells: string[]): Omit<ReportRow, "section"> | null {
       range ||= m[1];
       if (!unit && m[2] && looksLikeUnit(m[2])) unit = m[2];
     } else if (!unit && looksLikeUnit(c)) unit = c;
+    else if (!value) missed = true;
   }
   if (limit) {
     if (value) range ||= limit;
-    else value = limit;
+    else if (!missed) value = limit;
+    else range ||= limit;
   }
+  // Shown without a value, for the person to fill in from the paper.
+  if (!value && missed && unit && range) return { name, value: "", unit, range: range.replace(/\s+/g, " ") };
   // A lone number after some text isn't enough: page totals, ages, codes…
   if (!value || (!unit && !range)) return null;
   if (parseValue(value).kind === "empty") return null;

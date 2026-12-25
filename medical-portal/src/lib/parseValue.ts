@@ -1,7 +1,11 @@
 import type { CellValue } from "../types";
 
 const NUM = String.raw`[+-]?\d+(?:[.,]\d+)?`;
-const OPERATOR_RE = new RegExp(String.raw`^(<=|>=|<|>|≤|≥)\s*(${NUM})$`);
+// The unit may follow: ">90 mL/min". Not "<1:100".
+const OPERATOR_RE = new RegExp(String.raw`^(<=|>=|<|>|≤|≥)\s*(${NUM})(?:\s*(?=[^\d()]*[\p{L}%])[^\d():;]+)?$`, "u");
+// The laboratory's own mark beside a number: "7*", "7 ↑", "88 (H)".
+export const MARK_AFTER_UNIT = /(?<=[\p{L}%])\s*(?:\*+|[↑↓▲▼]+|\s[HLНВ]{1,2}|\((?:[HLНВ]{1,2}|\*+|[↑↓]+)\))$/u;
+const MARK_RE = new RegExp(String.raw`^((?:[<>≤≥]=?\s*)?${NUM})\s*(?:\*+|[↑↓▲▼]+|\((?:[HLНВ]{1,2}|\*+|[↑↓]+)\))$`, "u");
 const NUMBER_RE = new RegExp(String.raw`^(${NUM})$`);
 // A number followed only by a unit, e.g. "5.2 mmol/L". Anything with digits or
 // brackets after the number ("2–3 per HPF", "0.5 mmol/L (+)") stays qualitative.
@@ -33,6 +37,15 @@ export function parseValue(cell: unknown): CellValue {
 
   const text = String(cell).replace(/\s+/g, " ").trim();
   if (text === "" || NOT_DONE.test(text)) return { kind: "empty" };
+
+  const plain = text
+    .replace(/\u2212/g, "-")
+    .replace(/^(?:[↑↓▲▼]|\*+)\s*(?=[<>≤≥\d])/, "")
+    .replace(MARK_RE, "$1")
+    .replace(/^[^\p{L}]*\d.*$/su, (s) => (/^[<>≤≥=]*\s*\d/.test(s) ? s.replace(MARK_AFTER_UNIT, "") : s))
+    // "1 234"
+    .replace(/^([<>≤≥]?=?\s*[1-9]\d{0,2})((?: \d{3})+)(?=$|\s*[^\d\s.,]|[.,]\d+$)/, (_, a: string, b: string) => a + b.replace(/ /g, ""));
+  if (plain !== text) return { ...parseValue(plain), text } as CellValue;
 
   let m = OPERATOR_RE.exec(text);
   if (m) {

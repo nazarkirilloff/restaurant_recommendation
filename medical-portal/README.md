@@ -25,7 +25,8 @@ person's device before it is sent:
 - The login is hashed on the device too. The server stores that hash, a keyed hash of the
   password proof, the wrapped keys, the vault, and sessions (hashed cookie, encrypted device
   name, times). It keeps no logs.
-- Changes from several devices are merged item by item, also after working offline.
+- Changes from several devices are merged item by item, also after working offline. Two
+  results of one test and day entered on different devices are both kept.
 - On a device where the person chose to stay signed in, an encrypted copy is kept under a
   key the browser won't export. Signing out deletes it.
   If a session ends while changes are still unsent, they stay as ciphertext without a key
@@ -87,6 +88,8 @@ The whole design is described in `src/cabinet/crypto.ts` and `server/api.ts`.
 - **Medical range ⇄ biohacker targets** from the file; ranges by sex and age
   (`135–175 g/L (men); 120–155 g/L (women 18–50)`); **SI ⇄ US units** for 22 markers.
   The portal has no ranges of its own: without one in the file there is no verdict
+- **Nothing left out in silence**: cells and date columns that can't be read (say, "5.6"
+  that a spreadsheet turned into 5 June) are listed on the screen after opening a file.
 - **No guessing**: results and ranges are brought to one unit first. Where units don't
   convert, `<1,000` can be read in two ways, or the range depends on an unknown sex or age,
   the portal says so and gives no verdict. A positive test for something that should be

@@ -49,6 +49,16 @@ function Failed({ retry }: { retry: () => void }) {
   );
 }
 
+/** What a file seems to hold but the portal couldn't read: said, never dropped in silence. */
+function Unread() {
+  const { t, unread, clearUnread } = useApp();
+  if (!unread.length) return null;
+  const u = t.ui.unread;
+  return (
+    <section className="note unr" role="alert"><div><h2>{u.title}</h2><p>{u.text}</p><ul>{unread.slice(0, 5).map((x, i) => <li key={i}>{x}</li>)}</ul>{unread.length > 5 && <p>{u.more(unread.length - 5)}</p>}</div><button type="button" className="bt b2" onClick={clearUnread}>{u.ok}</button></section>
+  );
+}
+
 function Screen() {
   const { t, route, rows, cab, reading, failure, clearFailure, pickFile, newKey } = useApp();
   if (newKey) return <RecoveryKey key={newKey.code} {...newKey} />;
@@ -69,9 +79,9 @@ function Screen() {
     case "recover": return <Recover />;
   }
   if (cab.status === "starting") return <div className="wait" />;
-  if (!rows.length) return <Start />;
+  if (!rows.length) return <><Unread /><Start /></>;
   switch (route.at) {
-    case "over": return <Overview />;
+    case "over": return <><Unread /><Overview /></>;
     case "list": return <List route={route} />;
     case "marker": return <Detail id={route.id} />;
     case "dyn": return <Dynamics id={route.id} />;

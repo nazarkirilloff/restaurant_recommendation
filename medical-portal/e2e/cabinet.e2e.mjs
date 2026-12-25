@@ -113,6 +113,38 @@ await suite("cabinet", async ({ check, site, browser }) => {
   await phone.signIn("olena", PW2);
   await phone.loaded();
 
+  // Results opened before signing in go to the person they are of.
+  await look(pc);
+  await pc.page.getByText("Please sign in again").first().waitFor();
+  await pc.page.reload();
+  await pc.open("sample_lab_results.xlsx");
+  await pc.loaded();
+  await pc.go("Cabinet");
+  await pc.page.getByRole("button", { name: "Sign in to my cabinet" }).click();
+  await pc.signIn("olena", PW2);
+  await pc.dlg.getByLabel("Profile").selectOption({ label: "Mum" });
+  await pc.dlg.getByRole("button", { name: "Add", exact: true }).click();
+  await pc.dlg.waitFor({ state: "detached" });
+  await pc.saved().catch(() => {});
+  await pc.go("Cabinet");
+  await pc.page.getByRole("button", { name: "My data" }).click();
+  const both = () => pc.page.locator(".mine .bx").first().innerText();
+  check("results opened before signing in go to the chosen profile", await until(async () => /Me[\s\S]*12 analyses/.test(await both()) && !/Mum[\s\S]*\b5 analyses/.test(await both())), await both());
+
+  // A dialog about one person must not become a dialog about another.
+  await look(phone);
+  await phone.go("Cabinet");
+  await phone.page.getByLabel("Profile").selectOption({ label: "Mum" });
+  await phone.page.getByRole("button", { name: "Settings" }).click();
+  await phone.dlg.getByRole("button", { name: "Change" }).click();
+  await phone.dlg.getByLabel("Birth year").fill("1950");
+  await pc.page.getByRole("button", { name: "Delete profile: Mum" }).click();
+  await pc.dlg.getByRole("button", { name: "Delete", exact: true }).click();
+  await pc.saved().catch(() => {});
+  await look(phone);
+  check("a dialog about a deleted person closes", await phone.dlg.waitFor({ state: "detached" }).then(() => true, () => false));
+  check("…and the other person's history is untouched", (await cabinet(phone)) === n + 3, await days(phone));
+
   // Signing out and erasing.
   await tablet.page.getByRole("button", { name: "My data" }).click();
   await tablet.page.getByRole("button", { name: "Sign out", exact: true }).first().click();

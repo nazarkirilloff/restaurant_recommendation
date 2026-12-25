@@ -18,6 +18,8 @@ interface Props {
   sheet?: string;
   /** Edit this day (from a marker's history); omitted → today. */
   date?: Date;
+  /** Which of that day's results, if there are several. */
+  nth?: number;
   query?: string;
   onSave: (from: ParsedWorkbook, wb: ParsedWorkbook) => void;
   onClose: () => void;
@@ -25,7 +27,7 @@ interface Props {
 const BLANK: NewMarker = { nameEn: "", nameUa: "", category: "", standard: "", biohacker: "" };
 
 /** Add or correct the results of one day, and add markers the file doesn't have. */
-export function ResultsEditor({ workbook: given, sheet: initialSheet, date: initialDate, query: initialQuery, onSave, onClose }: Props) {
+export function ResultsEditor({ workbook: given, sheet: initialSheet, date: initialDate, nth: initialNth, query: initialQuery, onSave, onClose }: Props) {
   const { t, lang } = useApp();
   // What was open when the dialog opened; a sync meanwhile must not move rows under the typed values.
   const [workbook] = useState(given);
@@ -45,6 +47,7 @@ export function ResultsEditor({ workbook: given, sheet: initialSheet, date: init
   const today = isoDay(new Date());
   const date = parsed && day <= today && parsed.getFullYear() >= 1900 ? parsed : null;
   const categories = useMemo(() => [...new Set(draft.data.flatMap((s) => s.categories))], [draft]);
+  const nth = initialDate && day === isoDay(initialDate) ? initialNth : undefined;
   const key = (s: string, i: number) => JSON.stringify([s, i]);
   const dirty = Object.keys(typed).length > 0 || draft !== workbook || marker.nameEn !== "" || marker.nameUa !== "";
 
@@ -65,7 +68,7 @@ export function ResultsEditor({ workbook: given, sheet: initialSheet, date: init
     for (const s of draft.data) {
       const entries = s.markers.flatMap((_, i) => {
         const text = typed[key(s.name, i)];
-        return text === undefined ? [] : [{ marker: i, text }];
+        return text === undefined ? [] : [{ marker: i, text, nth }];
       });
       if (entries.length) next = setResults(next, s.name, date, entries);
     }
@@ -100,7 +103,7 @@ export function ResultsEditor({ workbook: given, sheet: initialSheet, date: init
         {current.markers.map((m, i) => {
           if (!matchesQuery(m, query)) return null;
           const k = key(sheet, i);
-          const text = typed[k] ?? resultOn(m, date);
+          const text = typed[k] ?? resultOn(m, date, nth);
           const { value, marker: mine } = read(text, judged.markers[i], comma);
           const { kind } = mine.standard;
           const latest = m.measurements.filter((x) => !date || x.date < date).at(-1);

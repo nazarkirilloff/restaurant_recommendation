@@ -142,8 +142,8 @@ describe("sex and age", () => {
 describe("what is being typed", () => {
   it("is judged as it will be after saving", () => {
     const m = toMarker({ nameEn: "Creatinine", nameUa: "", category: "", standard: "62–106 µmol/L", biohacker: "" }, "Blood");
-    expect(typed("0.9 mg/dL", m, null).value).toMatchObject({ kind: "number" });
-    expect(typed("0.9 mg/dL", m, null).marker.measurements).toHaveLength(1);
+    expect(typed("0.9 mg/dL", m, { ranges: null, results: null }).value).toMatchObject({ kind: "number" });
+    expect(typed("0.9 mg/dL", m, { ranges: null, results: null }).marker.measurements).toHaveLength(1);
   });
 });
 

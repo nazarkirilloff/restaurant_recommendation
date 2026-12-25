@@ -12,6 +12,7 @@ import { analyses, comparePair, withoutDay, type Analysis } from "../lib/history
 import { showDate, showSheet } from "../lib/show";
 import { Icon, Sign, type SignKind } from "../ui/marks";
 import { Field, Head, Modal } from "../ui/parts";
+import { ApiError } from "../cabinet/api";
 import { passwordError, SignIn, TroubleBox, troubleOf } from "./Account";
 
 export function Cabinet({ route }: { route: Extract<Route, { at: "cab" }> }) {
@@ -151,8 +152,8 @@ function MyData() {
   const out = (run: () => Promise<void>) => void run().then(load, (e) => setBad(troubleOf(e, t)));
   const leave = () => {
     const now = () => void cabinet.signOut();
-    if (cab.sync === "saved") now();
-    else ask({ k: "ask", title: d.leaveTitle, text: d.leaveText, yes: d.leaveAnyway, no: d.stayIn, run: now });
+    // Another tab may have left something unsent on this device.
+    void cabinet.allSent().then((sent) => sent ? now() : ask({ k: "ask", title: d.leaveTitle, text: d.leaveText, yes: d.leaveAnyway, no: d.stayIn, run: now }));
   };
   const others = devices?.some((x) => !x.here);
   return (
@@ -243,7 +244,10 @@ function SecretForm({ kind, login, onClose, onDone }: { kind: "password" | "key"
       : cabinet.erase(old).then(() => onDone(d.erased));
     run.catch((err) => {
       setBusy(false);
-      setBad(troubleOf(err, t));
+      const x = troubleOf(err, t);
+      // Without an answer nobody knows whether the server has changed it.
+      const unsure = kind === "password" && err instanceof ApiError && err.code === "offline";
+      setBad(unsure ? { title: x.title, text: d.unsure } : x);
     });
   };
   const title = kind === "password" ? d.change : kind === "key" ? d.newKey : d.eraseTitle;

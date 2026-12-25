@@ -1,4 +1,5 @@
 import type { CellValue, ReferenceRange, Status } from "../types";
+import { toNumber } from "./parseValue";
 
 export type Tone = "ok" | "bad" | "warn" | "info" | "muted";
 
@@ -49,6 +50,12 @@ function valueInterval(value: CellValue): Interval | null {
         return { lo: n, loOpen: false, hi: Infinity, hiOpen: true };
     }
   }
+  // "10–15 per HPF": how laboratories count cells under a microscope.
+  const m = value.kind === "qualitative" && /^(\d+(?:[.,]\d+)?)\s*[-–—]\s*(\d+(?:[.,]\d+)?)(?!\s*[-–—\d])[^\d]*$/.exec(value.text.trim());
+  if (m) {
+    const [lo, hi] = [toNumber(m[1]), toNumber(m[2])];
+    if (lo <= hi) return { lo, loOpen: false, hi, hiOpen: false };
+  }
   return null;
 }
 
@@ -73,54 +80,56 @@ function norm(text: string): string {
     .trim();
 }
 
-const NEGATIVE = /^(?:negative|not detected|absent|none|neg|nil|not found|no|non reactive|не виявлен(?:о|ий|а|і)|негативн(?:ий|а|е|і|о)|відсутн(?:ій|я|є|і|ьо)|немає)$/;
-const POSITIVE = /^(?:positive|pos|detected|found|present|reactive|weakly positive|[+]+|виявлен(?:о|ий|а|і)|(?:слабо ?)?позитивн(?:ий|а|е|і|о)|присутн(?:ій|я|є|і))$/;
+const NEGATIVE = /^(?:negative|not detected|absent|abs|none|neg|nil|not found|no|non reactive|не (?:виявлен|знайден|визначен)(?:о|ий|а|і)|не (?:виявля|визнача)(?:є|ю)ться|негативн(?:ий|а|е|і|о)|від ємн(?:ий|а|е|і|о)|відсутн(?:ій|я|є|і|ьо)|немає)(?: результат)?$/;
+const POSITIVE = /^(?:positive|pos|detected|found|present|reactive|weakly positive|[+]+|(?:виявлен|знайден)(?:о|ий|а|і)|(?:слабо ?)?позитивн(?:ий|а|е|і|о)|присутн(?:ій|я|є|і))$/;
 const NORMAL_WORDS = ["normal", "norm", "within range", "within normal limits", "норма", "в нормі", "у нормі"];
 
-export const isPositive = (text: string) => POSITIVE.test(norm(text));
-export const isNormal = (text: string) => NORMAL_WORDS.includes(norm(text));
+/** "Negative (0.2)" → "negative": the laboratory's number beside the word. */
+const word = (text: string) => norm(text.replace(/\([^()]*\)/g, " ")).replace(/(?<=\p{L})[\s\d]+$/u, "") || norm(text);
+export const isPositive = (text: string) => POSITIVE.test(word(text));
+export const isNegative = (text: string) => NEGATIVE.test(word(text));
+export const isNormal = (text: string) => NORMAL_WORDS.includes(word(text));
 
-// Colors labs commonly report that fall inside "light yellow to yellow".
-// Keys are normalized (lowercase, punctuation → space).
-const COLOR_SYNONYMS: Record<string, string> = {
-  straw: "yellow",
-  "straw yellow": "yellow",
-  "pale yellow": "yellow",
-  "light yellow": "yellow",
-  жовтий: "yellow",
-  "світло жовтий": "yellow",
-  "блідо жовтий": "yellow",
-  "солом яно жовтий": "yellow",
-  солом: "yellow",
+/** Shades of yellow from light to dark, in the words of laboratories in any gender and case. */
+const SHADES: [RegExp, number][] = [
+  [/^(?:(?:light|pale) yellow|straw(?: yellow)?|(?:світло|блідо) жовт\p{L}*|солом(?: ?ян\p{L}*)?(?: жовт\p{L}*)?)$/u, 1],
+  [/^(?:yellow|жовт\p{L}*)$/u, 2],
+  [/^(?:dark yellow|amber|темно жовт\p{L}*|бурштинов\p{L}*)$/u, 3],
+];
+const shade = (text: string) => SHADES.find(([re]) => re.test(text))?.[1];
+
+/** Other results in words, in English and Ukrainian, brought to one. */
+const SAME: [RegExp, string][] = [
+  [/^(?:transparent|прозор(?:а|ий|е|о))$/, "clear"],
+  [/^каламутн(?:а|ий|е|о)$/, "cloudy"],
+  [/^(?:slightly cloudy|(?:злегка|слабо|трохи) ?каламутн(?:а|ий|е|о))$/, "slightly cloudy"],
+  [/^(?:single|few|поодинок(?:і|ий|е))(?: (?:per hpf|in prep|in preparation|(?:в|у) (?:полі зору|п з|препараті)))?$/, "single"],
+  [/^(?:trace|traces|сліди)$/, "trace"],
+];
+const canon = (text: string) => {
+  const w = word(text);
+  return SAME.find(([re]) => re.test(w))?.[1] ?? w;
 };
-
-// Ukrainian results for English expectations, compared after normalization.
-const SAME_AS: Record<string, string> = {
-  прозора: "clear",
-  прозорий: "clear",
-  каламутна: "cloudy",
-};
-
-export const isNegative = (text: string) => NEGATIVE.test(norm(text));
 
 /** Does a qualitative result agree with the expected qualitative reference? */
 export function matchesExpected(valueText: string, expectedText: string): boolean {
-  const v = SAME_AS[norm(valueText)] ?? norm(valueText);
-  const e = SAME_AS[norm(expectedText)] ?? norm(expectedText);
+  const v = canon(valueText);
+  const e = canon(expectedText);
   if (!v || !e) return false;
-  if (v === e) return true;
+  if (v === e || isNormal(valueText)) return true;
+  if (isNegative(expectedText)) return isNegative(valueText);
+  if (isPositive(expectedText)) return isPositive(valueText);
 
-  if (isNegative(e)) return isNegative(v);
-
-  // Ranges of descriptive values, e.g. "Light yellow to yellow".
-  if (/\bto\b/.test(e)) {
-    const options = e.split(/\bto\b/).map((s) => s.trim());
-    const candidate = COLOR_SYNONYMS[v] ?? v;
-    if (options.some((o) => o === v || o === candidate || o.endsWith(` ${candidate}`))) {
-      return true;
-    }
-  }
-  return false;
+  // "Light yellow to yellow", "від світло-жовтого до жовтого", "clear, slightly cloudy"
+  const parts = expectedText
+    .toLowerCase()
+    .replace(/^\s*(?:від|from)\s+/, "")
+    .split(/\s+(?:to|до|or|або)\s+|\s+[-–—]\s+|\s*[–—/,;]\s*/)
+    .map(canon);
+  const mine = shade(v);
+  const shades = parts.map(shade);
+  if (mine && shades.every((x) => x !== undefined)) return mine >= Math.min(...(shades as number[])) - (parts.length === 1 ? 1 : 0) && mine <= Math.max(...(shades as number[]));
+  return parts.includes(v);
 }
 
 /**
@@ -152,7 +161,8 @@ export function flagStatus(value: CellValue, range: ReferenceRange): Status {
 
   if (value.kind === "qualitative") {
     if (isNormal(value.text)) return "normal";
-    return "unknown";
+    // "Not detected" where anything below a limit is fine.
+    if (isNegative(value.text) && n.lo <= 0) return "normal";
   }
 
   const v = valueInterval(value);

@@ -31,7 +31,7 @@ export function PdfImport({ file, onClose }: { file: File; onClose: () => void }
     void readPdf(file).then((r) => {
       if (cancelled) return;
       if (!r.ok) return setError(r.error);
-      setRows(matchRows(r.report.rows, workbook).map((match) => ({ match, target: match.target, value: match.value, use: match.issue !== "unitMismatch" })));
+      setRows(matchRows(r.report.rows, workbook).map((match) => ({ match, target: match.target, value: match.value, use: match.value !== "" && match.issue !== "unitMismatch" })));
       if (r.report.date) {
         setDay(isoDay(r.report.date));
         setGuessed(true);
@@ -86,6 +86,7 @@ export function PdfImport({ file, onClose }: { file: File; onClose: () => void }
               const existing = marker ? resultOn(marker, date) : "";
               const auto = valueFor(row, marker);
               const notes = [
+                !row.value && !r.value && t.pdf.missing,
                 twice(r) && t.pdf.twice,
                 auto.issue === "converted" && r.value === auto.value && t.pdf.converted(`${row.value} ${row.unit}`),
                 auto.issue === "unitMismatch" && !r.use && (row.unit ? t.pdf.unitMismatch : t.pdf.noUnit),
@@ -94,13 +95,13 @@ export function PdfImport({ file, onClose }: { file: File; onClose: () => void }
               ].filter((x): x is string => !!x);
               return (
                 <li key={i} className={r.use ? "" : "off"}>
-                  <label className="pdf-n"><input type="checkbox" checked={r.use} onChange={(e) => change(i, { use: e.target.checked })} aria-label={t.pdf.use(row.name)} /><span><b>{row.name}</b><small>{t.pdf.onReport} {row.value} {row.unit}{row.range && `, ${t.pdf.range} ${row.range}`}</small></span></label>
+                  <label className="pdf-n"><input type="checkbox" checked={r.use} onChange={(e) => change(i, { use: e.target.checked })} aria-label={t.pdf.use(row.name)} /><span><b>{row.name}</b><small>{t.pdf.onReport} {row.value || "?"} {row.unit}{row.range && `, ${t.pdf.range} ${row.range}`}</small></span></label>
                   <div className="pdf-t">
                     <select className="in" aria-label={t.pdf.target(row.name)} value={targetKey(r.target)} onChange={(e) => {
                       const [s, m] = e.target.value.split(":").map(Number);
                       const target = e.target.value === "new" ? null : { sheet: workbook.data[s].name, marker: m };
                       const v = valueFor(row, target ? workbook.data[s].markers[m] : null);
-                      change(i, { target, value: v.value, use: v.issue !== "unitMismatch" });
+                      change(i, { target, value: v.value, use: v.value !== "" && v.issue !== "unitMismatch" });
                     }}>
                       <option value="new">{t.pdf.newNamed((lang === "uk" && fresh.nameUa) || fresh.nameEn)}</option>
                       {workbook.data.map((s, si) => s.markers.length > 0 && (

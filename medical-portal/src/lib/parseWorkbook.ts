@@ -1,21 +1,25 @@
 import * as XLSX from "xlsx";
-import type { DataSheet, HealthEvent, InfoSheet, Person, Marker, Measurement, ParseResult } from "../types";
+import type { DataSheet, HealthEvent, InfoSheet, Person, Marker, Measurement, ParseResult, ReferenceRange } from "../types";
+import { isoDay } from "./dates";
 import { localDate, parseDateText } from "./format";
 import { alternatives } from "./person";
 import { parseValue } from "./parseValue";
 import { isNumericRange, parseReferenceRange, rangeUnit } from "./parseReferenceRange";
 
-type Role = "nameEn" | "nameUa" | "category" | "standard" | "biohacker";
+type Role = "nameEn" | "nameUa" | "category" | "standard" | "biohacker" | "unit";
 
 const ROLE_PATTERNS: [Role, RegExp][] = [
-  ["nameUa", /^(marker|name|test)\s*\(?(ua|uk|укр)\)?$|^назва|^показник/i],
+  ["nameUa", /^(marker|name|test)\s*\(?(ua|uk|укр)\)?$|^назва|^показник|^(аналіз|дослідження|тест)$/i],
   ["nameEn", /^(marker|name|test|analyte|parameter)(\s*name)?\s*\(?(en)?\)?$/i],
   ["category", /^(category|panel|group|категорія|група)$/i],
   ["biohacker", /biohacker|optimal|target|оптимал/i],
   ["standard", /^(standard|reference|ref\.?|norm|range|норма|референс)/i],
+  ["unit", /^(units?|од\.?|одиниц[іяь]|од(\.|иниці)?\s*вим\p{L}*\.?)$/iu],
 ];
 
 const MAX_HEADER_SCAN = 10;
+/** Longer texts in one cell are cut; no result, range or name needs more. */
+const MAX_TEXT = 1000;
 
 interface Cell {
   v: unknown;
@@ -29,11 +33,13 @@ function cellAt(ws: XLSX.WorkSheet, r: number, c: number): Cell | undefined {
 }
 
 function cellText(cell: Cell | undefined): string {
-  if (!cell || cell.v == null) return "";
+  // An error cell (#N/A) holds the number of the error.
+  if (!cell || cell.v == null || cell.t === "e") return "";
   if (cell.v instanceof Date) return cell.v.toISOString().slice(0, 10);
   if (typeof cell.v === "number") return cleanNumber(cell.v);
   // Collapse runs of whitespace, including non-breaking spaces from copy-paste.
-  return String(cell.v).replace(/\s+/g, " ").trim();
+  const text = String(cell.v).replace(/\s+/g, " ").trim();
+  return text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}…` : text;
 }
 
 /** 4.859999999999999 → "4.86": hides binary floating-point noise. */
@@ -46,27 +52,34 @@ function cleanNumber(n: number): string {
  * same number: "4" for 4.4, "1,234" for 1234 or "9.0%" for 0.09 would be judged
  * differently when the text is read again.
  */
-function resultText(cell: Cell | undefined, percent: boolean): string {
-  if (typeof cell?.v !== "number") return cellText(cell);
+function resultText(cell: Cell | undefined, range: ReferenceRange, unit: string | undefined): string {
+  if (typeof cell?.v !== "number" || cell.t === "e") return cellText(cell);
   const shown = cell.w?.trim() ?? "";
   if (Number(shown) === cell.v) return shown;
-  // A percent cell holds 0.057 and shows 5.7%; which one is meant, the range tells.
-  const n = percent && /%/.test(typeof cell.z === "string" ? cell.z : shown) ? cell.v * 100 : cell.v;
+  // A percent cell holds 0.057 and shows 5.7%; which one is meant, the range tells. `0"%"` only draws the sign.
+  const isPercent = /%/.test(typeof cell.z === "string" ? cell.z.replace(/"[^"]*"|\\./g, "") : shown);
+  const top = "high" in range ? range.high : "low" in range ? range.low : Infinity;
+  const percent = isPercent && (unit === undefined ? top > 1.5 : /%/.test(unit));
+  const n = percent ? cell.v * 100 : cell.v;
   // Results of formulas (1.6666666666666667) don't need more than six digits.
   const digits = Math.abs(n) >= 1e6 || String(n).length < 9 ? 12 : 6;
   return cleanNumber(Number(n.toPrecision(digits)));
 }
 
+/** "5.6" typed into Excel can turn into the 5th of June: the result is gone. */
+const becameDate = (cell: Cell | undefined) =>
+  !!cell && cell.v != null && (cell.t === "d" || cell.v instanceof Date || (typeof cell.v === "number" && cell.t !== "e" && typeof cell.z === "string" && XLSX.SSF.is_date(cell.z)));
+
 /** A header cell is a date if it is an Excel date serial or ISO / dd.mm.yyyy text. */
-function headerDate(cell: Cell | undefined): Date | null {
-  if (!cell || cell.v == null) return null;
+function headerDate(cell: Cell | undefined, since1904 = false): Date | null {
+  if (!cell || cell.v == null || cell.t === "e") return null;
   if (typeof cell.v === "number") {
     const fmt = typeof cell.z === "string" ? cell.z : undefined;
     const looksLikeSerial = cell.v > 20000 && cell.v < 80000; // ~1954–2119
     if ((fmt && XLSX.SSF.is_date(fmt)) || (cell.t === "d") || (!fmt && looksLikeSerial)) {
       // Header dates are calendar days. Snap serials a few seconds short of
       // midnight (a known SheetJS write artifact in some time zones) to that day.
-      const day = cell.v % 1 > 1 - 1 / 1440 ? Math.ceil(cell.v) : Math.floor(cell.v);
+      const day = (cell.v % 1 > 1 - 1 / 1440 ? Math.ceil(cell.v) : Math.floor(cell.v)) + (since1904 ? 1462 : 0);
       const p = XLSX.SSF.parse_date_code(day);
       return p ? localDate(p.y, p.m, p.d) : null;
     }
@@ -78,35 +91,47 @@ function headerDate(cell: Cell | undefined): Date | null {
   return parseDateText(String(cell.v));
 }
 
+/** "11.03.2025 Synevo", "Synevo, 11.03.2025": a date with a word beside it. */
+function dateInside(text: string): Date | null {
+  const found = [...text.matchAll(/(?<![\d.,/-])(\d{4}[-./]\d{1,2}[-./]\d{1,2}|\d{1,2}[-./]\d{1,2}[-./]\d{4})(?![\d/-]|\.\d)/g)];
+  return found.length === 1 && text.length <= 60 ? parseDateText(found[0][1]) : null;
+}
+
 interface Layout {
   headerRow: number;
   columns: Partial<Record<Role, number>>;
   dateColumns: { col: number; date: Date }[];
+  /** Columns whose heading looks like a date but isn't one that can be read. */
+  odd: { col: number; title: string }[];
 }
 
-function detectLayout(ws: XLSX.WorkSheet, range: XLSX.Range): Layout | null {
+function detectLayout(ws: XLSX.WorkSheet, range: XLSX.Range, since1904: boolean): Layout | null {
   const lastScan = Math.min(range.e.r, range.s.r + MAX_HEADER_SCAN);
   for (let r = range.s.r; r <= lastScan; r++) {
     const columns: Partial<Record<Role, number>> = {};
-    const dateColumns: { col: number; date: Date }[] = [];
+    const dateColumns: Layout["dateColumns"] = [];
+    const odd: Layout["odd"] = [];
     for (let c = range.s.c; c <= range.e.c; c++) {
       const cell = cellAt(ws, r, c);
-      const date = headerDate(cell);
+      const date = headerDate(cell, since1904);
       if (date) {
         dateColumns.push({ col: c, date });
         continue;
       }
       const text = cellText(cell);
       if (!text) continue;
-      for (const [role, re] of ROLE_PATTERNS) {
-        if (columns[role] === undefined && re.test(text)) {
-          columns[role] = c;
-          break;
-        }
+      const role = ROLE_PATTERNS.find(([, re]) => re.test(text))?.[0];
+      if (role) columns[role] ??= c;
+      else {
+        const inside = dateInside(text);
+        if (inside) dateColumns.push({ col: c, date: inside });
+        else if (/\d/.test(text)) odd.push({ col: c, title: text });
       }
     }
+    // A file with names in Ukrainian only.
+    columns.nameEn ??= columns.nameUa;
     if (columns.nameEn !== undefined && dateColumns.length > 0) {
-      return { headerRow: r, columns, dateColumns };
+      return { headerRow: r, columns, dateColumns, odd };
     }
   }
   return null;
@@ -130,6 +155,7 @@ function readDataSheet(
   ws: XLSX.WorkSheet,
   range: XLSX.Range,
   layout: Layout,
+  unread: string[],
 ): DataSheet {
   const { columns, dateColumns } = layout;
   const markers: Marker[] = [];
@@ -145,7 +171,7 @@ function readDataSheet(
 
     // A cell may list ranges for several groups; the first stands until the
     // portal knows who the results belong to (lib/person.ts).
-    const standardText = alternatives(text(r, "standard"));
+    const standardText = alternatives(withUnit(text(r, "standard"), text(r, "unit")));
     const biohackerText = alternatives(text(r, "biohacker"));
     const standard = parseReferenceRange(standardText[0]);
     const biohacker = parseReferenceRange(biohackerText[0]);
@@ -164,7 +190,11 @@ function readDataSheet(
     const measurements: Measurement[] = [];
     for (const { col, date } of dateColumns) {
       const cell = cellAt(ws, r, col);
-      const raw = resultText(cell, unit === undefined || /%/.test(unit));
+      if (becameDate(cell)) {
+        unread.push(`${nameEn}, ${isoDay(date)}: ${cell!.w ?? ""}`);
+        continue;
+      }
+      const raw = resultText(cell, standard.kind === "none" ? biohacker : standard, unit);
       const value = parseValue(raw);
       if (value.kind === "empty") continue;
       measurements.push({ date, raw, value });
@@ -197,8 +227,23 @@ function readDataSheet(
     });
   }
 
+  for (const { col, title } of layout.odd) {
+    for (let r = layout.headerRow + 1; r <= range.e.r; r++) {
+      if (!text(r, "nameEn") || parseValue(cellText(cellAt(ws, r, col))).kind !== "number") continue;
+      unread.push(`${name}: ${title}`);
+      break;
+    }
+  }
+
   const dates = [...usedDates.values()].sort((a, b) => a.getTime() - b.getTime());
   return { name, markers, categories, dates };
+}
+
+/** A range without a unit in a file that has a column for units. */
+function withUnit(range: string, unit: string): string {
+  if (!unit) return range;
+  const r = parseReferenceRange(range);
+  return isNumericRange(r) && !rangeUnit(r) && !r.note ? `${range} ${unit}` : range;
 }
 
 /** The portal's own "Events" sheet: a date column and a text column. */
@@ -232,6 +277,9 @@ export function parseWorkbook(wb: XLSX.WorkBook, fileName: string): ParseResult 
   const info: InfoSheet[] = [];
   let events: HealthEvent[] = [];
   let person: Person = {};
+  const unread: string[] = [];
+  // Old Excel for Mac counts days from 1904. Numbers does too, but SheetJS has converted those.
+  const since1904 = !/\.numbers$/i.test(fileName) && !!wb.Workbook?.WBProps?.date1904;
 
   for (const name of wb.SheetNames) {
     const ws = wb.Sheets[name];
@@ -247,9 +295,9 @@ export function parseWorkbook(wb: XLSX.WorkBook, fileName: string): ParseResult 
       events = found;
       continue;
     }
-    const layout = detectLayout(ws, range);
+    const layout = detectLayout(ws, range, since1904);
     if (layout) {
-      const sheet = readDataSheet(name, ws, range, layout);
+      const sheet = readDataSheet(name, ws, range, layout, unread);
       if (sheet.markers.length > 0) data.push(sheet);
     } else {
       const sheet = readInfoSheet(name, ws, range);
@@ -267,5 +315,5 @@ export function parseWorkbook(wb: XLSX.WorkBook, fileName: string): ParseResult 
     };
   }
 
-  return { ok: true, workbook: { fileName, data, info, events, person } };
+  return { ok: true, workbook: { fileName, data, info, events, person }, ...(unread.length > 0 && { unread }) };
 }
