@@ -1,6 +1,5 @@
 import { Component, lazy, Suspense, type ReactNode } from "react";
 import { AppProvider, useApp } from "./app/store";
-import { Dialogs } from "./screens/Dialogs";
 import { Overview } from "./screens/Overview";
 import { Shell } from "./screens/Shell";
 import { Start } from "./screens/Start";
@@ -14,6 +13,7 @@ const load = {
   rep: () => import("./screens/Report"),
   cab: () => import("./screens/Cabinet"),
   account: () => import("./screens/Account"),
+  dialogs: () => import("./screens/Dialogs"),
 };
 const List = lazy(() => load.list().then((m) => ({ default: m.List })));
 const Detail = lazy(() => load.detail().then((m) => ({ default: m.Detail })));
@@ -24,10 +24,17 @@ const Create = lazy(() => load.account().then((m) => ({ default: m.Create })));
 const SignIn = lazy(() => load.account().then((m) => ({ default: m.SignIn })));
 const RecoveryKey = lazy(() => load.account().then((m) => ({ default: m.RecoveryKey })));
 const Recover = lazy(() => load.account().then((m) => ({ default: m.Recover })));
+const Dialogs = lazy(() => load.dialogs().then((m) => ({ default: m.Dialogs })));
 export const warmUp = () => Object.values(load).forEach((f) => void f().catch(() => {}));
 
 export default function App() {
-  return <AppProvider>{(toast) => <Shell toast={toast}><Safe><Suspense fallback={<div className="wait" />}><Screen /></Suspense></Safe><Safe><Dialogs /></Safe></Shell>}</AppProvider>;
+  return <AppProvider>{(toast) => <Shell toast={toast}><Safe><Suspense fallback={<div className="wait" />}><Screen /></Suspense></Safe><Safe><Windows /></Safe></Shell>}</AppProvider>;
+}
+
+/** Loaded after the first screen, which opens none of them. */
+function Windows() {
+  const { dialog } = useApp();
+  return dialog && <Suspense fallback={null}><Dialogs /></Suspense>;
 }
 
 /** A part that couldn't be loaded or drawn must not take the results on the screen with it. */
