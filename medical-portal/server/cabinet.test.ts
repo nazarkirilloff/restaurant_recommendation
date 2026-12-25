@@ -633,6 +633,77 @@ describe("two tabs of one browser", () => {
   });
 });
 
+describe("unsent work in unusual moments", () => {
+  const wait = (n = 20) => new Promise((r) => setTimeout(r, n));
+  const signedIn = async (login: string, stay: boolean) => {
+    const a = device();
+    await a.cabinet.create(login, PW, stay, doc("0"));
+    await wait();
+    a.net.up = false;
+    add(a.cabinet, "x");
+    await settle(a.cabinet);
+    return a;
+  };
+  it("signing in again over an open cabinet keeps it", async () => {
+    const a = await signedIn("again", false);
+    a.net.up = true;
+    await a.cabinet.signIn("again", PW, false);
+    await settle(a.cabinet);
+    expect(names(a.cabinet)).toEqual(["0", "x"]);
+  });
+  it("waits, with a warning, while someone else uses the page", async () => {
+    const a = await signedIn("dad", false);
+    await device().cabinet.create("mum", PW, false, doc("m"));
+    a.net.up = true;
+    await a.cabinet.signIn("mum", PW, false);
+    await settle(a.cabinet);
+    expect(names(a.cabinet)).toEqual(["m"]);
+    expect(a.cabinet.atRisk).toBe(true);
+    await a.cabinet.signIn("dad", PW, false);
+    await settle(a.cabinet);
+    expect(names(a.cabinet)).toEqual(["0", "x"]);
+    expect(a.cabinet.atRisk).toBe(false);
+  });
+  it("says so when this device can no longer keep a copy", async () => {
+    const a = device();
+    await a.cabinet.create("full", PW, true, doc("0"));
+    await wait();
+    const { swap } = a.store;
+    a.store.swap = async () => {
+      throw new DOMException("full", "QuotaExceededError");
+    };
+    a.net.up = false;
+    add(a.cabinet, "x");
+    await settle(a.cabinet);
+    expect(a.cabinet.atRisk).toBe(true);
+    expect(a.cabinet.state).toMatchObject({ stay: false, sync: "waiting" });
+    a.store.swap = swap;
+    add(a.cabinet, "y");
+    await settle(a.cabinet);
+    expect(a.cabinet.atRisk).toBe(false);
+  });
+  it("signing out offline in one tab closes the other, and keeps what only that one had", async () => {
+    const a = device();
+    await a.cabinet.create("tabs", PW, true, doc("0"));
+    const two = new Cabinet(a.deps);
+    await two.start();
+    await wait();
+    a.net.up = false;
+    await a.cabinet.signOut();
+    add(two, "x");
+    await settle(two);
+    expect(two.atRisk).toBe(true);
+    a.net.up = true;
+    await two.pull();
+    await wait();
+    expect(two.state.status).toBe("ended");
+    expect((await a.raw("GET", "vault?rev=0")).status).toBe(401);
+    await two.signIn("tabs", PW, false);
+    await settle(two);
+    expect(names(two)).toEqual(["0", "x"]);
+  });
+});
+
 describe("limits", () => {
   it("never saves a vault that couldn't be opened again", async () => {
     const a = device();

@@ -3,8 +3,8 @@
 // Files merge and people type, so "0.9 mg/dL" can stand beside "62–106 µmol/L",
 // a target "<70 mg/dL" beside "<3.0 mmol/L", and "1,100" can mean 1100 or 1.1.
 // What can't be brought together gets no verdict, never a guess.
-import type { CellValue, Marker, Measurement, ParsedWorkbook, ReferenceRange } from "../types";
-import { parseReferenceRange, rangeUnit } from "./parseReferenceRange";
+import type { CellValue, Marker, Measurement, ParsedWorkbook, Reading, ReferenceRange } from "../types";
+import { rangeUnit } from "./parseReferenceRange";
 import { apart, MARK_AFTER_UNIT, parseValue } from "./parseValue";
 import { conversionFactor, otherUnit, parseUnit } from "./unitMath";
 
@@ -89,7 +89,6 @@ function rangeTimes(r: ReferenceRange, k: number, unit: string): ReferenceRange 
 }
 
 // --- "1,100" -----------------------------------------------------------------------
-type Reading = "decimal" | "grouping" | null;
 /** What a comma means in a file: in its ranges, which one author wrote, and in its results, which may be typed later. */
 export interface Comma {
   ranges: Reading;
@@ -126,7 +125,7 @@ const countsCells = (unit: string | undefined) => {
   return u?.dim === "cells" && u.k === 1e6;
 };
 
-function plainRange(r: ReferenceRange, comma: Comma, seen: number[]): ReferenceRange {
+function plainRange(r: ReferenceRange, reading: Reading, seen: number[]): ReferenceRange {
   const top = "high" in r ? r.high : "low" in r ? r.low : 0;
   if (seen.length && DOTTED.test(r.raw) && seen.every((n) => n > top * 50)) return { kind: "none", raw: r.raw, unit: rangeUnit(r), note: r.note, unclear: true };
   if (!("grouped" in r) || !r.grouped) return r;
@@ -141,7 +140,7 @@ function plainRange(r: ReferenceRange, comma: Comma, seen: number[]): ReferenceR
     if (near(r.low, r.high)) return decimal;
     if (near(grouped.low ?? r.low, grouped.high ?? r.high)) return thousands;
   }
-  if (comma.ranges) return comma.ranges === "decimal" ? decimal : thousands;
+  if (reading) return reading === "decimal" ? decimal : thousands;
   return seen.length ? { kind: "none", raw: r.raw, unit: r.unit, note: r.note, unclear: true } : r;
 }
 
@@ -156,7 +155,8 @@ function plainValue(m: Measurement, comma: Comma, range?: ReferenceRange): Measu
   if (countsCells(ownUnit(m.raw)?.[1] ?? (range && rangeUnit(range)))) return thousands;
   // The range can be read in two ways itself.
   if (range && "grouped" in range) return null;
-  const usual = comma.results && (comma.results === "decimal" ? m : thousands);
+  const reading = m.comma === undefined ? comma.results : m.comma;
+  const usual = reading && (reading === "decimal" ? m : thousands);
   // "1,025" beside "<1.030": the limit is written with three decimals itself.
   if (range && range.kind !== "between" && /(?<!\d)\d\.\d{3}(?!\d)/.test(range.raw)) return m;
   if (range?.kind !== "between") return usual;
@@ -177,31 +177,61 @@ export function brought(m: Measurement, k: number, unit: string | undefined, com
   return plain ? times(plain, k) : withUnit(m, unit);
 }
 
-/** The same workbook with "1,100" written as this file means it, so that it can stand beside a file that means the other. */
-export function plainNumbers(wb: ParsedWorkbook, comma: Comma): ParsedWorkbook {
-  const plain = (s: string, by = comma.ranges) => (by ? s.replace(/(?<![\d.,])([1-9]\d{0,2}),(\d{3})(?![\d.,])/g, by === "grouping" ? "$1$2" : "$1.$2") : s);
-  const range = (r: ReferenceRange) => (plain(r.raw) === r.raw ? r : parseReferenceRange(plain(r.raw)));
-  const result = (x: Measurement) => plain(x.raw, comma.results);
+const GROUPS = /(?<![\d.,])([1-9]\d{0,2}),(\d{3})(?![\d.,])/g;
+const sourceOf = (m: Marker, side: "standard" | "biohacker") => m.source?.[side] ?? m[side].raw;
+
+/**
+ * Notes beside every "1,100" how its own file means it, before it stands among
+ * the numbers of other files. What the file doesn't tell stays untold for good.
+ */
+export function withCommas(wb: ParsedWorkbook): ParsedWorkbook {
+  const comma = commaOf(wb);
+  const range = (m: Marker, side: "standard" | "biohacker") => (m.comma?.[side] === undefined && sourceOf(m, side).search(GROUPS) >= 0 ? { [side]: comma.ranges } : {});
   return {
     ...wb,
     data: wb.data.map((s) => ({
       ...s,
-      markers: s.markers.map((m) => ({
-        ...m,
-        standard: range(m.standard),
-        biohacker: range(m.biohacker),
-        ...(m.source && { source: Object.fromEntries(Object.entries(m.source).map(([k, v]) => [k, v && plain(v)])) }),
-        measurements: m.measurements.map((x) => (doubtful(x.raw) ? { ...x, raw: result(x), value: parseValue(result(x)) } : x)),
-      })),
+      markers: s.markers.map((m) => {
+        const noted = { ...m.comma, ...range(m, "standard"), ...range(m, "biohacker") };
+        return {
+          ...m,
+          ...(Object.keys(noted).length > 0 && { comma: noted }),
+          measurements: m.measurements.map((x) => (x.comma === undefined && doubtful(x.raw) ? { ...x, comma: comma.results } : x)),
+        };
+      }),
+    })),
+  };
+}
+
+/** The same workbook with "1,100" written as 1100 or 1.100 where it's known which: for a file that others will read. */
+export function plainNumbers(before: ParsedWorkbook): ParsedWorkbook {
+  const wb = withCommas(before);
+  const plain = (s: string, by: Reading | undefined) => (by ? s.replace(GROUPS, by === "grouping" ? "$1$2" : "$1.$2") : s);
+  return {
+    ...wb,
+    data: wb.data.map((s) => ({
+      ...s,
+      markers: s.markers.map((m) => {
+        const [standard, biohacker] = (["standard", "biohacker"] as const).map((side) => plain(sourceOf(m, side), m.comma?.[side]));
+        const same = standard === sourceOf(m, "standard") && biohacker === sourceOf(m, "biohacker");
+        return {
+          ...m,
+          ...(!same && { source: { standard, biohacker } }),
+          measurements: m.measurements.map((x) => {
+            const raw = doubtful(x.raw) ? plain(x.raw, x.comma) : x.raw;
+            return raw === x.raw ? x : { ...x, raw, value: parseValue(raw) };
+          }),
+        };
+      }),
     })),
   };
 }
 
 export function comparableMarker(m: Marker, comma: Comma = { ranges: null, results: null }): Marker {
   const seen = m.measurements.flatMap((x) => (x.value.kind === "number" && !GROUP.test(x.raw) ? [x.value.numeric] : []));
-  const fix = (r: ReferenceRange) => plainRange(r, comma, seen);
-  let standard = fix(m.standard);
-  let biohacker = fix(m.biohacker);
+  const fix = (r: ReferenceRange, side: "standard" | "biohacker") => plainRange(r, m.comma?.[side] === undefined ? comma.ranges : m.comma[side], seen);
+  let standard = fix(m.standard, "standard");
+  let biohacker = fix(m.biohacker, "biohacker");
   const unit = rangeUnit(standard) ?? rangeUnit(biohacker) ?? m.measurements.map((x) => ownUnit(x.raw)?.[1]).filter(Boolean).at(-1);
 
   const toStandard = (r: ReferenceRange): ReferenceRange => {
@@ -217,7 +247,7 @@ export function comparableMarker(m: Marker, comma: Comma = { ranges: null, resul
     if (plain && doubtful(plain.raw)) plain = { ...plain, raw: plain.raw.replace(",", ".") };
     return plain && !share ? inUnit(plain, unit, m.nameEn) : { ...x, value: { kind: "qualitative" as const, text: x.raw } };
   });
-  const options = m.options && { standard: m.options.standard?.map(fix), biohacker: m.options.biohacker?.map((r) => toStandard(fix(r))) };
+  const options = m.options && { standard: m.options.standard?.map((r) => fix(r, "standard")), biohacker: m.options.biohacker?.map((r) => toStandard(fix(r, "biohacker"))) };
   if ("grouped" in standard) standard = { ...standard, grouped: undefined };
   const shown = standard.kind === "none" && !standard.unit && unit ? { ...standard, unit } : standard;
   if (shown === m.standard && biohacker === m.biohacker && !options && measurements.every((x, i) => x === m.measurements[i])) return m;

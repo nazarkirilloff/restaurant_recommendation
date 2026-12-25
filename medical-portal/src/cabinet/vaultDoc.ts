@@ -1,11 +1,11 @@
 // What the cabinet stores, before encryption: small items, each with the time
 // it last changed. Two devices that changed the cabinet separately are merged
-// item by item: the later change of one thing wins, and results entered
-// separately for one test and day are both kept.
+// item by item: the later change of one thing wins, and different results
+// entered for one test and day are all kept.
 // A deleted item leaves a marker without content, so it doesn't come back.
-import type { DataSheet, HealthEvent, InfoSheet, Marker, Measurement, ParsedWorkbook, Person } from "../types";
-import { byDay, isoDay } from "../lib/dates";
-import { type Comma, brought, commaOf, factorBetween, likelyIn, plainNumbers, withUnit } from "../lib/comparable";
+import type { DataSheet, HealthEvent, InfoSheet, Marker, Measurement, ParsedWorkbook, Person, Reading } from "../types";
+import { isoDay } from "../lib/dates";
+import { type Comma, brought, commaOf, doubtful, factorBetween, inUnit, likelyIn, withCommas, withUnit } from "../lib/comparable";
 import { markerKey } from "../lib/markerKey";
 import { parseReferenceRange, rangeUnit } from "../lib/parseReferenceRange";
 import { parseValue } from "../lib/parseValue";
@@ -15,7 +15,7 @@ interface Stamp {
   /** When it last changed, ms. */
   u: number;
 }
-type Gone = Stamp & { x: 1; c?: number };
+type Gone = Stamp & { x: 1 };
 type Item<T> = (Stamp & T) | Gone;
 type Items<T> = Record<string, Item<T>>;
 
@@ -37,6 +37,9 @@ interface MarkerData {
   cat: string;
   std: string;
   bio: string;
+  /** How its file meant "1,100" in these ranges. */
+  qs?: Reading;
+  qb?: Reading;
   /** Position in the sheet. */
   o: number;
 }
@@ -44,8 +47,10 @@ interface ResultData {
   r: string;
   /** The marker's unit when it was saved ("" if it had none): another device may give the marker a range in another one. */
   n: string;
-  /** When it was first entered. Differs between results that two devices entered separately. */
+  /** When it was first entered: the order of results of one day. */
   c: number;
+  /** How its file meant "1,100". */
+  q?: Reading;
 }
 interface EventData {
   d: string;
@@ -60,7 +65,11 @@ export interface VaultDoc {
   files: Items<FileData>;
   /** Keys: `${person}/${sheet}/${marker}/${n}`; n tells rows of one name apart. */
   markers: Items<MarkerData>;
-  /** Keys: `${marker key}@${day}`, with `#…` for further results of one day. */
+  /**
+   * Keys: `${marker key}@${day}#${id}`. The id is made of the text first entered and stays when the
+   * result is corrected. So one file opened on two devices is stored once, different results of one
+   * day never replace each other, and a correction or a deletion always meets the result it is about.
+   */
   results: Items<ResultData>;
   /** Keys: `${person}/${id}`. */
   events: Items<EventData>;
@@ -95,14 +104,7 @@ export function mergeDocs(a: VaultDoc, b: VaultDoc): VaultDoc {
       const j = Object.hasOwn(x, k) ? x[k] : undefined;
       // Deleting a person is final, even if another device renamed them later.
       const rank = (a: Item<object>) => (t === "people" && "x" in a ? Infinity : a.u);
-      const [won, lost] = !j || rank(i) > rank(j) || (rank(i) === rank(j) && canonical(i) > canonical(j)) ? [i, j] : [j, i];
-      merged[k] = won;
-      if (t === "results" && lost && apart(won as Item<ResultData>, lost as Item<ResultData>)) {
-        // Always the same key for the same result, so repeating the merge changes nothing.
-        const extra = `${k}#c${(lost as Stamp & ResultData).c.toString(36)}`;
-        const there = Object.hasOwn(merged, extra) ? merged[extra] : Object.hasOwn(y, extra) ? y[extra] : undefined;
-        if (!there || lost.u > there.u) merged[extra] = lost;
-      }
+      if (!j || rank(i) > rank(j) || (rank(i) === rank(j) && canonical(i) > canonical(j))) merged[k] = i;
     }
     if (t !== "people" && t !== "notes") {
       // Whatever a deleted person had goes without a trace, also what another device entered meanwhile.
@@ -116,8 +118,6 @@ export function mergeDocs(a: VaultDoc, b: VaultDoc): VaultDoc {
   }
   return out;
 }
-/** Two results that were entered separately and differ, rather than one that was corrected. */
-const apart = (a: Item<ResultData>, b: Item<ResultData>) => live(a) && live(b) && a.c !== b.c && (a.r !== b.r || a.n !== b.n);
 const canonical = (i: object) => JSON.stringify(Object.entries(i).sort(([a], [b]) => (a < b ? -1 : 1)));
 export const sameDoc = (a: VaultDoc, b: VaultDoc) =>
   TABLES.every((t) => {
@@ -147,9 +147,38 @@ function markerIds(person: string, sheet: DataSheet): string[] {
     return `${base}/${n}`;
   });
 }
+/** Ids of a marker's results, in their order: the stored ones, and new ones made of the text. */
+function resultIds(list: Measurement[]): string[] {
+  const taken = new Set(list.flatMap((x) => (x.id === undefined ? [] : [`${isoDay(x.date)}#${x.id}`])));
+  return list.map((x) => {
+    const at = `${isoDay(x.date)}#`;
+    if (x.id !== undefined) return at + x.id;
+    const text = x.raw.replace(/\s+/g, " ").trim();
+    const id = at + (/^[\p{L}\d.,<>≤≥+ -]{1,24}$/u.test(text) ? text : `*${hash(text)}`);
+    let free = id;
+    for (let n = 1; taken.has(free); n++) free = `${id}~${n}`;
+    taken.add(free);
+    return free;
+  });
+}
+/** A short name for a long text (53 bits, cyrb53). */
+function hash(text: string): string {
+  let a = 0xdeadbeef;
+  let b = 0x41c6ce57;
+  for (const ch of text) {
+    const c = ch.codePointAt(0)!;
+    a = Math.imul(a ^ c, 2654435761);
+    b = Math.imul(b ^ c, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
+}
+const RESULT_KEY = /^(.*)@(\d{4}-\d\d-\d\d)#([^@]*)$/s;
 const eventId = (person: string, e: HealthEvent) => `${person}/${isoDay(e.date)} ${e.text}`;
 
-function itemsOf(id: string, name: string, wb: ParsedWorkbook) {
+function itemsOf(id: string, name: string, given: ParsedWorkbook) {
+  const wb = withCommas(given);
   const facts: FactsData = {};
   if (wb.person.sex) facts.sex = wb.person.sex;
   if (wb.person.birthYear) facts.birthYear = wb.person.birthYear;
@@ -172,14 +201,24 @@ function itemsOf(id: string, name: string, wb: ParsedWorkbook) {
         std: m.source?.standard ?? m.standard.raw,
         bio: m.source?.biohacker ?? m.biohacker.raw,
         o,
+        ...(m.comma?.standard !== undefined && { qs: m.comma.standard }),
+        ...(m.comma?.biohacker !== undefined && { qb: m.comma.biohacker }),
       };
       want.markers[ids[o]] = data;
-      for (const [k, x] of byDay(m.measurements)) want.results[`${ids[o]}@${k}`] = { r: x.raw, n: unitOf(m) ?? "" } satisfies Omit<ResultData, "c">;
+      const own = resultIds(m.measurements);
+      m.measurements.forEach((x, i) => {
+        want.results[`${ids[o]}@${own[i]}`] = { r: x.raw, n: unitOf(m) ?? "", ...(x.comma !== undefined && doubtful(x.raw) && { q: x.comma }) } satisfies Omit<ResultData, "c">;
+      });
     });
   }
   for (const e of wb.events) want.events[eventId(id, e)] = { d: isoDay(e.date), t: e.text } satisfies EventData;
   return want;
 }
+const twin = (key: string, r: ResultData) => `${key.slice(0, key.lastIndexOf("#"))}#${r.r} ${r.n}`;
+/** A stored result with its unit written out. */
+const shown = (r: ResultData, date: Date): Measurement => withUnit({ date, raw: r.r, value: parseValue(r.r) }, r.n);
+/** The time for a change of `doc`: later than anything in it, even if this device's clock is behind the others. */
+export const clock = (doc: VaultDoc, now = Date.now()) => TABLES.reduce((t, x) => Object.values(doc[x] as Items<object>).reduce((a, i) => Math.max(a, i.u + 1), t), now);
 const belongs = (key: string, person: string) => key === person || key.startsWith(`${person}/`);
 
 /** The document after one person's workbook became `wb` (null: the person was removed). */
@@ -195,15 +234,23 @@ export function putWorkbook(doc: VaultDoc, id: string, name: string, wb: ParsedW
     }
     const next: Items<object> = { ...have };
     const target = want?.[t] ?? {};
+    let nth = 0;
     for (const [k, data] of Object.entries(target)) {
       const old = Object.hasOwn(have, k) ? have[k] : undefined;
-      const full = t === "results" ? { ...data, c: (old as Gone | undefined)?.c ?? now } : data;
+      const was = t === "results" && live(old) ? (old as Stamp & ResultData) : undefined;
+      // Shown with its own unit because the marker's is another one now: that isn't a change.
+      if (was?.n && was.n !== (data as ResultData).n && shown(was, day("2000-01-01")).raw === (data as ResultData).r) continue;
+      const full = t === "results" ? { ...data, c: was?.c ?? now + nth++ } : data;
       if (old && !("x" in old) && canonical({ ...full, u: 0 }) === canonical({ ...old, u: 0 })) continue;
       // Later than what it replaces, even if this device's clock is behind.
       next[k] = { ...full, u: Math.max(now, (old?.u ?? 0) + 1) };
     }
+    const twins = new Set(t === "results" ? Object.entries(target).map(([k, r]) => twin(k, r as ResultData)) : []);
     for (const [k, old] of Object.entries(have)) {
-      if (belongs(k, id) && !Object.hasOwn(target, k) && !("x" in old)) next[k] = { u: Math.max(now, old.u + 1), x: 1, ...("c" in old && { c: old.c as number }) };
+      if (!belongs(k, id) || Object.hasOwn(target, k) || "x" in old) continue;
+      // Not shown because it says the same as another result of that day: it goes when that one does.
+      if (t === "results" && twins.has(twin(k, old as Stamp & ResultData))) continue;
+      next[k] = { u: Math.max(now, old.u + 1), x: 1 };
     }
     (out[t] as Items<object>) = next;
   }
@@ -233,13 +280,14 @@ export function getWorkbook(doc: VaultDoc, id: string): ParsedWorkbook | null {
   if (!at(doc.people)) return null;
   const facts = at(doc.facts);
   const about = at(doc.files);
-  const results = new Map<string, [string, ResultData][]>();
+  const results = new Map<string, { d: string; id: string; r: ResultData }[]>();
   for (const [k, r] of Object.entries(doc.results)) {
     if (!live(r) || !belongs(k, id)) continue;
-    const cut = k.lastIndexOf("@");
-    const list = results.get(k.slice(0, cut)) ?? [];
-    list.push([k.slice(cut + 1), r]);
-    results.set(k.slice(0, cut), list);
+    const [, marker, date, own] = RESULT_KEY.exec(k) ?? [];
+    if (!marker) continue;
+    const list = results.get(marker) ?? [];
+    list.push({ d: date, id: own, r });
+    results.set(marker, list);
   }
   const sheets = new Map<string, { o: number; k: string; m: Marker }[]>((about?.sheets ?? []).map((s) => [s, []]));
   for (const [k, m] of Object.entries(doc.markers)) {
@@ -248,11 +296,16 @@ export function getWorkbook(doc: VaultDoc, id: string): ParsedWorkbook | null {
     const unit = unitOf(marker) ?? "";
     const range = rangeUnit(marker.standard) ? marker.standard : marker.biohacker;
     const strange: Measurement[] = [];
-    for (const [d, r] of (results.get(k) ?? []).sort(([a], [b]) => (a < b ? -1 : 1))) {
-      const x: Measurement = { date: day(d.slice(0, 10)), raw: r.r, value: parseValue(r.r) };
+    if (m.qs !== undefined || m.qb !== undefined) marker.comma = { ...(m.qs !== undefined && { standard: m.qs }), ...(m.qb !== undefined && { biohacker: m.qb }) };
+    const order = (a: { d: string; id: string; r: ResultData }, b: typeof a) => (a.d !== b.d ? (a.d < b.d ? -1 : 1) : a.r.c - b.r.c || (a.id < b.id ? -1 : 1));
+    for (const { d, id, r } of (results.get(k) ?? []).sort(order)) {
+      const x: Measurement = { date: day(d), raw: r.r, value: parseValue(r.r), id, ...(r.q !== undefined && { comma: r.q }) };
       if (x.value.kind === "empty") continue;
-      if (unit && !r.n && !likelyIn(range, m.en, [x])) strange.push(x);
-      else marker.measurements.push(r.n === unit ? x : withUnit(x, r.n));
+      const bare = unit && !r.n && !likelyIn(range, m.en, [x]);
+      const row = bare ? strange : marker.measurements;
+      const y = bare || r.n === unit ? x : withUnit(x, r.n);
+      // Two devices that corrected to, or entered, the same number.
+      if (!row.some((z) => +z.date === +y.date && sameResult(z, y, unit, m.en))) row.push(y);
     }
     if (!sheets.has(m.sheet)) sheets.set(m.sheet, []);
     sheets.get(m.sheet)!.push({ o: m.o, k, m: marker });
@@ -313,18 +366,33 @@ const inUnitOf = (m: Marker, unit: string | undefined, comma: Comma): Measuremen
   const k = factorBetween(unitOf(m), unit, m.nameEn) ?? 1;
   return m.measurements.map((x) => brought(x, k, unitOf(m), comma));
 };
-/** Two files that write numbers differently: "1,100" has to say which it is before they become one. */
-function agreeing(old: ParsedWorkbook, add: ParsedWorkbook): { old: ParsedWorkbook; add: ParsedWorkbook; commas: [Comma, Comma] } {
-  const commas: [Comma, Comma] = [commaOf(old), commaOf(add)];
-  return commas[0].ranges === commas[1].ranges && commas[0].results === commas[1].results ? { old, add, commas } : { old: plainNumbers(old, commas[0]), add: plainNumbers(add, commas[1]), commas };
+const sameText = (a: string, b: string) => a.replace(/\s+/g, "").replace(",", ".") === b.replace(/\s+/g, "").replace(",", ".");
+/** The same number, whatever unit each is written in. */
+function sameResult(a: Measurement, b: Measurement, unit: string | undefined, nameEn: string): boolean {
+  if (sameText(a.raw, b.raw)) return a.comma === b.comma;
+  if (doubtful(a.raw) || doubtful(b.raw)) return false;
+  const [x, y] = [inUnit(a, unit, nameEn).value, inUnit(b, unit, nameEn).value];
+  return x.kind === "operator" && y.kind === "operator" ? x.op === y.op && x.numeric === y.numeric : x.kind === "number" && y.kind === "number" && Number(x.numeric.toPrecision(4)) === Number(y.numeric.toPrecision(4));
 }
 
+/** A day's results of a file beside those already there: which of them differ from which, and which are new. */
+function compareDays(mine: Measurement[], theirs: Measurement[], unit: string | undefined, nameEn: string): { differ: [Measurement, Measurement][]; fresh: Measurement[] } {
+  const out: ReturnType<typeof compareDays> = { differ: [], fresh: [] };
+  for (const d of new Set(theirs.map((x) => +x.date))) {
+    const [a, b] = [mine, theirs].map((l) => l.filter((x) => +x.date === d));
+    const same = (x: Measurement) => (y: Measurement) => sameResult(x, y, unit, nameEn);
+    const left = a.filter((x) => !b.some(same(x)));
+    b.filter((x) => !a.some(same(x))).forEach((x, i) => (left[i] ? out.differ.push([left[i], x]) : out.fresh.push(x)));
+  }
+  return out;
+}
 /**
  * A newly opened file added to what is already there: results of both are
  * kept; for the same test on the same day `prefer` decides.
  */
 export function combine(before: ParsedWorkbook, added: ParsedWorkbook, prefer: "old" | "new" = "new"): ParsedWorkbook {
-  const { old, add, commas } = agreeing(before, added);
+  const [old, add] = [withCommas(before), withCommas(added)];
+  const commas = [commaOf(old), commaOf(add)];
   const data = old.data.map((s) => ({ ...s, markers: [...s.markers] }));
   for (const s of add.data) {
     let target = data.find((x) => sameName(x.name, s.name));
@@ -339,17 +407,21 @@ export function combine(before: ParsedWorkbook, added: ParsedWorkbook, prefer: "
       const [std, bio] = [o.standard.kind === "none" ? m : o, o.biohacker.kind === "none" ? m : o];
       // The unit of the range that is kept, whichever file it comes from.
       const unit = rangeUnit(std.standard) ?? rangeUnit(bio.biohacker);
-      const [mine, theirs] = [byDay(inUnitOf(o, unit, commas[0])), byDay(inUnitOf(m, unit, commas[1]))];
-      const results = new Map(prefer === "new" ? [...mine, ...theirs] : [...theirs, ...mine]);
+      const mine = inUnitOf(o, unit, commas[0]);
+      const { differ, fresh } = compareDays(mine, inUnitOf(m, unit, commas[1]), unit, o.nameEn);
+      const instead = new Map(prefer === "new" ? differ : []);
+      const results = [...mine.map((x) => (instead.has(x) ? { ...instead.get(x)!, ...(x.id !== undefined && { id: x.id }) } : x)), ...fresh];
+      const comma = { ...(std.comma?.standard !== undefined && { standard: std.comma.standard }), ...(bio.comma?.biohacker !== undefined && { biohacker: bio.comma.biohacker }) };
       const source = { ...(std.source?.standard && { standard: std.source.standard }), ...(bio.source?.biohacker && { biohacker: bio.source.biohacker }) };
-      const { source: _, ...rest } = o;
+      const { source: _, comma: __, ...rest } = o;
       markers[at] = {
         ...rest,
         nameUa: o.nameUa || m.nameUa,
         standard: std.standard,
         biohacker: bio.biohacker,
         ...(Object.keys(source).length > 0 && { source }),
-        measurements: [...results].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, x]) => x),
+        ...(Object.keys(comma).length > 0 && { comma }),
+        measurements: results.sort((a, b) => +a.date - +b.date),
       };
     }
   }
@@ -361,19 +433,22 @@ export function combine(before: ParsedWorkbook, added: ParsedWorkbook, prefer: "
       categories: [...new Set(s.markers.map((m) => m.category))],
       dates: [...new Map(s.markers.flatMap((m) => m.measurements.map((x) => [+x.date, x.date] as const))).values()].sort((a, b) => +a - +b),
     })),
-    info: old.info.length ? old.info : add.info,
+    info: [...old.info, ...add.info.filter((x) => !old.info.some((y) => y.name === x.name && y.lines.join("\n") === x.lines.join("\n")))],
     events: [...events.values()].sort((a, b) => +a.date - +b.date),
     person: { ...add.person, ...old.person },
   };
 }
 /** Whether two workbooks would be saved as the same thing. */
-export const sameWorkbook = (a: ParsedWorkbook, b: ParsedWorkbook) => sameDoc(putWorkbook(emptyDoc(), "p", "", a, 1), putWorkbook(emptyDoc(), "p", "", b, 1));
-
-const sameText = (a: string, b: string) => a.replace(/\s+/g, "").replace(",", ".") === b.replace(/\s+/g, "").replace(",", ".");
+export const sameWorkbook = (a: ParsedWorkbook, b: ParsedWorkbook) => sameDoc(...([a, b].map((wb) => putWorkbook(emptyDoc(), "p", "", anonymous(wb), 1)) as [VaultDoc, VaultDoc]));
+const anonymous = (wb: ParsedWorkbook): ParsedWorkbook => ({
+  ...wb,
+  data: wb.data.map((s) => ({ ...s, markers: s.markers.map((m) => ({ ...m, measurements: m.measurements.map(({ id: _, ...x }) => x) })) })),
+});
 
 /** Results that both have for the same test and day, with different values. */
 export function clashes(before: ParsedWorkbook, added: ParsedWorkbook): { n: number; dates: Date[] } {
-  const { old, add, commas } = agreeing(before, added);
+  const [old, add] = [withCommas(before), withCommas(added)];
+  const commas = [commaOf(old), commaOf(add)];
   let n = 0;
   const dates = new Map<number, Date>();
   for (const s of add.data) {
@@ -382,10 +457,8 @@ export function clashes(before: ParsedWorkbook, added: ParsedWorkbook): { n: num
     for (const { at, m } of pair(target.markers, s.markers)) {
       if (at === undefined) continue;
       const o = target.markers[at];
-      const mine = byDay(o.measurements);
-      for (const [k, x] of byDay(inUnitOf(m, unitOf(o) ?? unitOf(m), commas[1]))) {
-        const was = mine.get(k);
-        if (!was || sameText(was.raw, x.raw)) continue;
+      const unit = unitOf(o) ?? unitOf(m);
+      for (const [, x] of compareDays(o.measurements, inUnitOf(m, unit, commas[1]), unit, o.nameEn).differ) {
         n++;
         dates.set(+x.date, x.date);
       }

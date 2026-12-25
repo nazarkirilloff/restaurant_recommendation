@@ -72,10 +72,17 @@ export type Status =
   | "info"
   | "unknown";
 
+/** What the comma in "1,100" means; null: nobody can tell. */
+export type Reading = "decimal" | "grouping" | null;
+
 export interface Measurement {
   date: Date;
   raw: string;
   value: CellValue;
+  /** Which stored result this is; stays the same when it's corrected. */
+  id?: string;
+  /** How the file it came from writes numbers, for texts like "1,100"; undefined: as the workbook it is in. */
+  comma?: Reading;
 }
 
 export interface Marker {
@@ -85,6 +92,8 @@ export interface Marker {
   standard: ReferenceRange;
   biohacker: ReferenceRange;
   measurements: Measurement[];
+  /** The same for "1,100" in the ranges. */
+  comma?: { standard?: Reading; biohacker?: Reading };
   /** Full cell text where a cell lists ranges for several groups. */
   source?: { standard?: string; biohacker?: string };
   /** Several of those ranges could apply, because the sex or age isn't known. */

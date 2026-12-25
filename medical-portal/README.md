@@ -23,10 +23,11 @@ person's device before it is sent:
   worker) and by a 160-bit **recovery key** shown once. Lose both and the results are gone;
   nobody can reset them.
 - The login is hashed on the device too. The server stores that hash, a keyed hash of the
-  password proof, the wrapped keys, the vault, and sessions (hashed cookie, encrypted device
-  name, times). It keeps no logs.
-- Changes from several devices are merged item by item, also after working offline. Two
-  results of one test and day entered on different devices are both kept.
+  password proof, the wrapped keys, the vault, sessions (hashed cookie, encrypted device
+  name, times), and counters of attempts under keyed hashes of accounts and network
+  addresses, which expire. It keeps no logs.
+- Changes from several devices are merged item by item, also after working offline. Different
+  results of one test and day are all kept, wherever they were entered.
 - On a device where the person chose to stay signed in, an encrypted copy is kept under a
   key the browser won't export. Signing out deletes it.
   If a session ends while changes are still unsent, they stay as ciphertext without a key
@@ -40,7 +41,7 @@ What this can't do: whoever controls the site could serve different code, as wit
 encryption in a web page. The code is open so it can be checked. The server still learns
 that a cabinet exists, its size, the number of devices, and when they connect. A dishonest
 server could show a *new* device an older version of the vault (devices already signed in
-notice). A large distributed flood of guesses can keep new devices from signing in for a
+don't go back to it: they send their newer data again). A large distributed flood of guesses can keep new devices from signing in for a
 while; devices already signed in are not affected.
 
 The whole design is described in `src/cabinet/crypto.ts` and `server/api.ts`.

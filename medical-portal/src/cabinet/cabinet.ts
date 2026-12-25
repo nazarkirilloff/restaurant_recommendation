@@ -44,6 +44,8 @@ interface Open {
   merged: number;
   /** The copy put aside on this device ("left/…") that `doc` contains; goes once the server has it. */
   aside?: string;
+  /** This device couldn't keep the last copy (its storage is full): unsent changes are only in this page. */
+  unkept?: boolean;
 }
 
 export interface Deps {
@@ -64,7 +66,7 @@ export class Cabinet {
   #pushing: Promise<void> | null = null;
   #timer: ReturnType<typeof setTimeout> | undefined;
   /** Unsaved work of a session that was ended elsewhere; joins the vault at the next sign-in. */
-  #orphan: { id: string; doc: VaultDoc; stored: boolean } | null = null;
+  #orphans = new Map<string, { doc: VaultDoc; stored: boolean }>();
   /** A cabinet whose creation got no answer: trying again must give the same recovery key. */
   #attempt: { id: string; auth: string; code: string; raw: C.Bytes } | null = null;
   /** Changes of what this device keeps, one after another. */
@@ -80,7 +82,7 @@ export class Cabinet {
   /** Closing the page now would lose changes. */
   get atRisk(): boolean {
     const o = this.#open;
-    return o ? o.sync !== "saved" && (!o.stay || o.sync === "full") : !!this.#orphan && !this.#orphan.stored;
+    return (!!o && o.sync !== "saved" && (!o.stay || !!o.unkept || o.sync === "full")) || [...this.#orphans.values()].some((x) => !x.stored);
   }
   subscribe = (f: () => void) => {
     this.#listeners.add(f);
@@ -88,7 +90,7 @@ export class Cabinet {
   };
   #show(state?: CabinetState) {
     const o = this.#open;
-    this.#state = state ?? (o ? { status: "open", login: o.login, doc: o.doc, sync: o.sync, stay: o.stay, merged: o.merged } : { status: "none" });
+    this.#state = state ?? (o ? { status: "open", login: o.login, doc: o.doc, sync: o.sync, stay: o.stay && !o.unkept, merged: o.merged } : { status: "none" });
     this.#listeners.forEach((f) => f());
   }
 
@@ -189,11 +191,12 @@ export class Cabinet {
 
   async #enter(o: Open) {
     const kept = await this.#moveIn(o);
+    // Signed in over an open cabinet: what it hadn't sent waits like that of an ended session.
+    if (this.#open?.dirty) this.#orphan(this.#open);
     this.#open = o;
-    if (this.#orphan?.id === o.id) {
-      kept.push(this.#orphan.doc);
-      this.#orphan = null;
-    }
+    const orphan = this.#orphans.get(o.id);
+    if (orphan) kept.push(orphan.doc);
+    this.#orphans.delete(o.id);
     void C.sealText(o.key, o.id, this.#deps.device)
       .then((label) => this.#call(o, "label", { label }))
       .catch(() => {});
@@ -266,6 +269,7 @@ export class Cabinet {
   async pull(): Promise<void> {
     const o = this.#open;
     if (!o) return this.#goodbye();
+    if (await this.#leftInOtherTab(o)) return this.#goodbye();
     if (this.#pushing) return;
     await this.#gather(o);
     if (this.#open !== o || this.#pushing) return;
@@ -341,8 +345,12 @@ export class Cabinet {
     this.#show();
   }
 
+  #orphan({ id, doc }: Open) {
+    const there = this.#orphans.get(id);
+    this.#orphans.set(id, { doc: there ? mergeDocs(there.doc, doc) : doc, stored: false });
+  }
   #ended(o: Open) {
-    if (o.dirty) this.#orphan = { id: o.id, doc: o.doc, stored: false };
+    if (o.dirty) this.#orphan(o);
     this.#open = null;
     clearTimeout(this.#timer);
     void this.#queue(async (disk) => {
@@ -354,7 +362,8 @@ export class Cabinet {
         const docs = [...(o.dirty ? [o.doc] : []), ...(saved?.dirty ? [saved.doc] : [])];
         if (docs.length) {
           await this.#putAside(disk, o, docs);
-          if (this.#orphan?.id === o.id) this.#orphan.stored = true;
+          const orphan = this.#orphans.get(o.id);
+          if (orphan) orphan.stored = true;
           else if (this.#state.status === "ended") this.#state = { ...this.#state, unsaved: true };
         }
         if (copy?.id !== o.id || (await disk.swap("me", copy, null))) return;
@@ -436,26 +445,42 @@ export class Cabinet {
     });
     return left;
   }
-  #persist(): Promise<void> {
+  /** Signed out without a connection in another tab of this browser: this one closes too. */
+  async #leftInOtherTab(o: Open): Promise<boolean> {
+    const bye = await this.#deps.store.get("bye").catch(() => null);
+    if (bye?.id !== o.id || this.#open !== o) return false;
+    this.#ended(o);
+    return true;
+  }
+  async #persist(): Promise<void> {
     const o = this.#open;
-    if (!o?.stay) return Promise.resolve();
-    return this.#queue(async (disk) => {
-      for (let i = 0; i < 5; i++) {
-        const now = await disk.get("me");
-        // Signed out in another tab: don't bring the copy back.
-        if (this.#open !== o || now?.id !== o.id) return;
-        const saved = await this.#readCopy(now, o.key);
-        // Another tab may have written something this one hasn't seen.
-        if (saved?.dirty) {
-          const joined = mergeDocs(saved.doc, o.doc);
-          if (!sameDoc(joined, o.doc)) {
-            o.doc = joined;
-            o.dirty = true;
-          }
-        }
-        if (await disk.swap("me", now, { id: o.id, key: o.key, sealed: await this.#sealCopy(o) })) return;
-      }
+    if (!o?.stay) return;
+    let kept = false;
+    await this.#queue(async (disk) => {
+      kept = await this.#write(disk, o);
     });
+    if (this.#open !== o || !!o.unkept === !kept) return;
+    o.unkept = !kept;
+    this.#show();
+  }
+  /** False if this device can't keep the copy. */
+  async #write(disk: LocalStore, o: Open): Promise<boolean> {
+    for (let i = 0; i < 5; i++) {
+      const now = await disk.get("me");
+      // Signed out in another tab: don't bring the copy back.
+      if (this.#open !== o || now?.id !== o.id) return this.#open !== o || !o.dirty;
+      const saved = await this.#readCopy(now, o.key);
+      // Another tab may have written something this one hasn't seen.
+      if (saved?.dirty) {
+        const joined = mergeDocs(saved.doc, o.doc);
+        if (!sameDoc(joined, o.doc)) {
+          o.doc = joined;
+          o.dirty = true;
+        }
+      }
+      if (await disk.swap("me", now, { id: o.id, key: o.key, sealed: await this.#sealCopy(o) })) return true;
+    }
+    return false;
   }
   /** Removes everything this device keeps of a cabinet. */
   #wipe(id: string): Promise<void> {

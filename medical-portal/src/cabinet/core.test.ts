@@ -62,7 +62,12 @@ function sample(name = "realistic_lab_results.xlsx"): ParsedWorkbook {
   if (!r.ok) throw new Error(r.message);
   return r.workbook;
 }
-const plain = (wb: ParsedWorkbook | null) => ({ ...wb, fileName: "" });
+/** Without what the cabinet notes beside each result. */
+const plain = (wb: ParsedWorkbook | null) => ({
+  ...wb,
+  fileName: "",
+  data: wb?.data.map((s) => ({ ...s, markers: s.markers.map((m) => ({ ...m, measurements: m.measurements.map(({ id: _, comma: __, ...x }) => x) })) })),
+});
 
 describe("cabinet contents", () => {
   it.each(["sample_lab_results.xlsx", "realistic_lab_results.xlsx"])("keeps everything in %s", (file) => {
@@ -80,8 +85,9 @@ describe("cabinet contents", () => {
     const base = putWorkbook(emptyDoc(), "p", "Я", wb, 1);
     const day = wb.data[0].dates[0];
     const [i, j] = wb.data[0].markers.flatMap((m, n) => (m.measurements.some((x) => +x.date === +day) ? [n] : []));
-    const phone = putWorkbook(base, "p", "Я", setResults(wb, sheet, day, [{ marker: i, text: "9,99" }]), 100);
-    const laptop = putWorkbook(base, "p", "Я", setResults(wb, sheet, day, [{ marker: j, text: "" }]), 90);
+    const open = getWorkbook(base, "p")!;
+    const phone = putWorkbook(base, "p", "Я", setResults(open, sheet, day, [{ marker: i, text: "9,99" }]), 100);
+    const laptop = putWorkbook(base, "p", "Я", setResults(open, sheet, day, [{ marker: j, text: "" }]), 90);
     const m = mergeDocs(phone, laptop);
     expect(sameDoc(m, mergeDocs(laptop, phone))).toBe(true);
     expect(sameDoc(m, mergeDocs(m, base))).toBe(true);

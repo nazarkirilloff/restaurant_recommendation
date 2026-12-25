@@ -55,7 +55,8 @@ function withResult(marker: Marker, date: Date, text: string, nth?: number): Mar
     return rest.length === marker.measurements.length ? marker : { ...marker, measurements: rest };
   }
   const added: Measurement = { date, raw: text.replace(/\s+/g, " ").trim(), value };
-  if (at >= 0) return { ...marker, measurements: marker.measurements.map((m, i) => (i === at ? added : m)) };
+  // A correction of the same result, not another one.
+  if (at >= 0) return { ...marker, measurements: marker.measurements.map((m, i) => (i === at ? { ...added, ...(m.id !== undefined && { id: m.id }) } : m)) };
   return { ...marker, measurements: [...rest, added].sort((a, b) => +a.date - +b.date) };
 }
 

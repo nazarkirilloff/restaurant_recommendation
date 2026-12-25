@@ -1,4 +1,5 @@
 import * as XLSX from "xlsx";
+import { plainNumbers } from "./comparable";
 import { byDay, isoDay } from "./dates";
 import type { Measurement, ParsedWorkbook } from "../types";
 
@@ -18,7 +19,8 @@ function cell(m: Measurement | undefined) {
  * Reading the result back gives the same data; colours, formulas and comment
  * columns of the original file are not carried over.
  */
-export function exportWorkbook(wb: ParsedWorkbook): ArrayBuffer {
+export function exportWorkbook(given: ParsedWorkbook): ArrayBuffer {
+  const wb = plainNumbers(given);
   const book = XLSX.utils.book_new();
   // Excel allows a sheet name once, whatever its case, and 31 characters.
   const { sex, birthYear } = wb.person;

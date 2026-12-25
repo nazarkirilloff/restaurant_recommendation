@@ -4,7 +4,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { cabinet } from "../cabinet/browser";
 import type { CabinetState } from "../cabinet/cabinet";
-import { clashes, combine, emptyDoc, getWorkbook, newPersonId, profiles, putWorkbook, sameWorkbook, type Profile, type VaultDoc } from "../cabinet/vaultDoc";
+import { clashes, clock, combine, emptyDoc, getWorkbook, newPersonId, profiles, putWorkbook, sameWorkbook, type Profile, type VaultDoc } from "../cabinet/vaultDoc";
 import { useI18n } from "../i18n/I18n";
 import type { Lang, Strings } from "../i18n/strings";
 import { comparable } from "../lib/comparable";
@@ -237,7 +237,7 @@ export function AppProvider({ children }: { children: (toastText: string | null)
       if (s.status === "open") {
         const was = from && origin.get(from);
         const list = profiles(s.doc);
-        if (was && list.some((p) => p.id === was.id)) return cabinet.save(putWorkbook(was.doc, was.id, was.name, next));
+        if (was && list.some((p) => p.id === was.id)) return cabinet.save(putWorkbook(was.doc, was.id, was.name, next, clock(s.doc)));
         // The person was deleted on another device meanwhile (what's on the screen comes back as a new
         // profile, never into someone else's), or this is the cabinet's first content.
         const id = newPersonId();

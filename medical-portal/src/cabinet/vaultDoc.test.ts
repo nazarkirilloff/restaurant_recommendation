@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { comparable } from "../lib/comparable";
+import { setResults } from "../lib/edit";
 import { parseReferenceRange } from "../lib/parseReferenceRange";
 import { parseValue } from "../lib/parseValue";
 import { buildRows } from "../lib/rows";
@@ -67,7 +68,7 @@ describe("merging two devices", () => {
   });
   it("lets the later correction of one result win", () => {
     const first = with_(10, mk("ALT", "", "", { "2024-02-01": "111" }));
-    const fix = (d: VaultDoc, raw: string, at: number) => putWorkbook(d, "p", "Я", book(mk("ALT", "", "", { "2024-02-01": raw })), at);
+    const fix = (d: VaultDoc, raw: string, at: number) => putWorkbook(d, "p", "Я", setResults(getWorkbook(d, "p")!, "Blood", new Date(2024, 1, 1), [{ marker: 0, text: raw }]), at);
     expect(seen(joined(fix(first, "11", 20), fix(first, "12", 30)))).toEqual([["ALT", "12", "none"]]);
   });
   it("lets a deletion of a person win over a later rename, and leaves nothing of them", () => {
@@ -95,5 +96,110 @@ describe("merging two devices", () => {
       expect(sameDoc(m, mergeDocs(b, a))).toBe(true);
       expect(sameDoc(m, mergeDocs(m, a)) && sameDoc(m, mergeDocs(b, m))).toBe(true);
     }
+  });
+});
+
+describe("several results of one test and day", () => {
+  const D = new Date(2024, 1, 1);
+  const enter = (d: VaultDoc, at: number, ...raw: string[]) => {
+    const wb = getWorkbook(d, "p")!;
+    const m = wb.data[0].markers[0];
+    return putWorkbook(d, "p", "Я", book({ ...m, measurements: [...m.measurements, ...raw.map((r) => ({ date: D, raw: r, value: parseValue(r) }))] }), at);
+  };
+  const values = (d: VaultDoc) => getWorkbook(d, "p")!.data[0].markers[0].measurements.map((x) => x.raw);
+  const nth = (d: VaultDoc, raw: string) => values(d).indexOf(raw);
+  /** Corrects a result, or deletes it (""). */
+  const fix = (d: VaultDoc, at: number, raw: string, to: string) => putWorkbook(d, "p", "Я", setResults(getWorkbook(d, "p")!, "Blood", D, [{ marker: 0, text: to, nth: nth(d, raw) }]), at);
+  const none = with_(2, mk("ALT", "<41 U/L", "", {}));
+  const all = (a: VaultDoc, b: VaultDoc) => {
+    const m = mergeDocs(a, b);
+    expect(sameDoc(m, mergeDocs(b, a))).toBe(true);
+    return values(m);
+  };
+
+  it("deleting one never takes another device's result with it", () => {
+    expect(all(fix(enter(none, 10, "111"), 40, "111", ""), enter(none, 20, "222"))).toEqual(["222"]);
+    const both = mergeDocs(enter(none, 10, "111"), enter(none, 20, "222"));
+    expect(all(fix(enter(none, 10, "111"), 40, "111", ""), both)).toEqual(["222"]);
+    const again = fix(enter(none, 10, "111"), 20, "111", "");
+    expect(all(enter(again, 30, "115"), enter(again, 31, "222")).sort()).toEqual(["115", "222"]);
+  });
+  it("corrections and deletions meet the result they are about", () => {
+    const two = enter(none, 10, "111", "222");
+    expect(values(two)).toEqual(["111", "222"]);
+    expect(all(fix(two, 20, "111", ""), fix(two, 30, "111", "115"))).toEqual(["115", "222"]);
+    expect(all(fix(two, 20, "111", ""), fix(two, 21, "222", ""))).toEqual([]);
+    expect(all(fix(two, 20, "111", ""), fix(two, 21, "222", "225"))).toEqual(["225"]);
+    expect(all(fix(enter(none, 10, "111"), 30, "111", "115"), mergeDocs(enter(none, 10, "111"), enter(none, 20, "222")))).toEqual(["115", "222"]);
+    // One file opened on both.
+    expect(all(fix(enter(none, 10, "30"), 30, "30", "33"), enter(none, 40, "31"))).toEqual(["33", "31"]);
+    expect(all(fix(enter(none, 10, "30"), 30, "30", "33"), enter(none, 20, "30"))).toEqual(["33"]);
+  });
+  it("shows the same number once, and lets go of it at once", () => {
+    const twice = mergeDocs(fix(enter(none, 10, "111"), 30, "111", "115"), enter(none, 20, "115"));
+    expect(values(twice)).toEqual(["115"]);
+    expect(values(fix(twice, 50, "115", ""))).toEqual([]);
+    expect(values(fix(twice, 50, "115", "120"))).toEqual(["120"]);
+    expect(putWorkbook(twice, "p", "Я", getWorkbook(twice, "p")!, 60)).toEqual(twice);
+  });
+  it("loses nothing and brings nothing back, whatever three devices do and in whatever order they meet", () => {
+    let x = 7;
+    const rnd = (n: number) => (x = (x * 48271) % 2147483647) % n;
+    for (let run = 0; run < 300; run++) {
+      const dev = [none, none, none];
+      /** What became of every result ever entered: its last text and when it was changed. */
+      const truth = new Map<number, { text: string; at: number }>();
+      let next = 100;
+      for (let step = 1; step <= 14; step++) {
+        const i = rnd(3);
+        const here = values(dev[i]);
+        const at = 10 + step;
+        const op = rnd(5);
+        if (op < 2) {
+          const n = next++;
+          truth.set(n, { text: `${n}`, at });
+          dev[i] = enter(dev[i], at, `${n}`);
+        } else if (op < 4 && here.length) {
+          const old = here[rnd(here.length)];
+          const n = Math.floor(Number(old));
+          const text = op === 2 ? "" : `${n}.${step}`;
+          truth.set(n, { text, at });
+          dev[i] = fix(dev[i], at, old, text);
+        } else dev[i] = mergeDocs(dev[i], dev[rnd(3)]);
+      }
+      const [a, b, c] = dev;
+      const m = mergeDocs(mergeDocs(a, b), c);
+      expect(sameDoc(m, mergeDocs(a, mergeDocs(b, c)))).toBe(true);
+      expect(sameDoc(m, mergeDocs(c, mergeDocs(b, a)))).toBe(true);
+      expect(values(m).sort()).toEqual([...truth.values()].flatMap((v) => (v.text ? [v.text] : [])).sort());
+    }
+  });
+  it("a file with one of the day's results brings nothing new", () => {
+    const wb = getWorkbook(enter(none, 10, "222", "111"), "p")!;
+    const file = (raw: string) => book(mk("ALT", "<41 U/L", "", { "2024-02-01": raw }));
+    expect(clashes(wb, file("111")).n).toBe(0);
+    expect(combine(wb, file("111")).data[0].markers[0].measurements.map((r) => r.raw)).toEqual(["222", "111"]);
+    expect(clashes(wb, file("333")).n).toBe(1);
+  });
+});
+
+describe("numbers that can be read in two ways", () => {
+  it("stay doubtful whatever is added later", () => {
+    const cabinet = book(mk("Glucose", "3,9–5,6 mmol/L", "", { "2024-01-01": "5,1" }));
+    const unclear = (range: string) => book(mk("Ferritin", range, "", { "2025-01-01": "1,749" }));
+    const dots = book(mk("TSH", "0.4–4.0 mIU/L", "", { "2025-02-01": "2.1" }));
+    const stored = (wb: ParsedWorkbook, d = emptyDoc()) => getWorkbook(putWorkbook(d, "p", "Я", wb, 5), "p")!;
+    // Two limits tell which number it is; one doesn't.
+    for (const [range, want, text] of [["<400 ng/mL", "none", "1,749"], ["30–400 ng/mL", "high", "1749"]]) {
+      expect(seen(unclear(range))[0][2]).toBe(want);
+      const one = stored(combine(stored(cabinet), unclear(range)));
+      expect(seen(one)[1]).toEqual(["Ferritin", text, want]);
+      expect(seen(stored(combine(one, dots)))[1]).toEqual(["Ferritin", text, want]);
+      expect(seen(joined(with_(10, ...cabinet.data[0].markers), with_(11, ...unclear(range).data[0].markers))).find((r) => r[0] === "Ferritin")![2]).toBe(want);
+    }
+  });
+  it("keeps the other sheets of every file", () => {
+    const info = (name: string, line: string): ParsedWorkbook => ({ ...book(), info: [{ name, lines: [line] }] });
+    expect(combine(combine(info("Notes", "a"), info("Plan", "b")), info("Notes", "a")).info.map((s) => s.name)).toEqual(["Notes", "Plan"]);
   });
 });
