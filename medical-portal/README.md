@@ -1,4 +1,4 @@
-# Labline
+# Analiznyk (Аналізник)
 
 > The name is set in one place, `src/brand.json` (page title, header, reports,
 > calendar files and the installed app all read it).
