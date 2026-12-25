@@ -89,11 +89,16 @@ export function rangeFor(range: ReferenceRange, source: string | undefined, p: P
 /** Judges every marker by the ranges that hold for the person. */
 export function forPerson(wb: ParsedWorkbook, today?: Date): ParsedWorkbook {
   const p = wb.person;
-  if (!p.sex && p.birthYear === undefined) return wb;
+  const several = (source: string | undefined) => {
+    const all = source ? alternatives(source).map((x) => parseReferenceRange(x)).filter((r) => applies(groupOf(r.note), p, today)) : [];
+    return all.length > 1 ? all : undefined;
+  };
   const change = (m: Marker): Marker => {
     const standard = rangeFor(m.standard, m.source?.standard, p, today);
     const biohacker = rangeFor(m.biohacker, m.source?.biohacker, p, today);
-    return standard === m.standard && biohacker === m.biohacker ? m : { ...m, standard, biohacker };
+    const options = m.source && { standard: several(m.source.standard), biohacker: several(m.source.biohacker) };
+    if (standard === m.standard && biohacker === m.biohacker && !options?.standard && !options?.biohacker) return m;
+    return { ...m, standard, biohacker, ...(options && { options }) };
   };
   return { ...wb, data: wb.data.map((s) => ({ ...s, markers: s.markers.map(change) })) };
 }

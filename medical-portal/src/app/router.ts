@@ -9,8 +9,22 @@ export type Route =
   | { at: "dyn"; id?: string }
   | { at: "rep" }
   | { at: "cab"; tab?: "data" }
+  | { at: "signin" }
   | { at: "create" }
   | { at: "recover" };
+
+// Some screens are still loading when they are opened: their heading takes the focus once it appears.
+let wanted = false;
+const focus = (h: HTMLElement | null) => {
+  wanted = !h;
+  h?.focus({ preventScroll: true });
+};
+/** For the heading of a screen, when it's first drawn. */
+export const headingReady = (h: HTMLElement | null) => {
+  if (wanted) focus(h);
+};
+/** When what had the focus is gone. */
+export const focusHeading = () => focus(document.querySelector<HTMLElement>("#main h1"));
 
 export function useRouter() {
   const stack = useRef<{ route: Route; scroll: number }[]>([{ route: { at: "over" }, scroll: 0 }]);
@@ -40,7 +54,7 @@ export function useRouter() {
     if (!m) return;
     move.current = null;
     scrollTo(0, m.scroll);
-    if (m.focus) document.querySelector<HTMLElement>("#main h1")?.focus({ preventScroll: true });
+    if (m.focus) focusHeading();
   }, [moves]);
 
   /** `replace`: the current screen changes in place, without a step back to it. */

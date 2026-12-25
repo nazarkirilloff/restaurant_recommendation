@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useApp } from "../app/store";
+import { focusHeading, headingReady } from "../app/router";
 import { useI18n } from "../i18n/I18n";
 import type { Group, Row, Verdict } from "../lib/rows";
-import { count, highOf, isNumeric, isOff, lowOf, place } from "../lib/rows";
+import { count, highOf, isNumeric, isOff, lowOf, needsLook, place } from "../lib/rows";
 import { showCategory, showDate, showName, showNumber, showSheet, showUnit, showValue, showVerdict, unitOf } from "../lib/show";
 import { decimalsOf } from "../lib/format";
 import type { Strings } from "../i18n/strings";
@@ -38,12 +39,17 @@ export function RowValue({ r }: { r: Row }) {
   return <span className={isWord(r) ? "vl vl-w" : "vl"}><b>{showValue(r.latest.raw, lang)}</b> <small>{isWord(r) ? "" : unitText(r, lang)}</small></span>;
 }
 
+/** The date of a result older than the newest analysis. */
+export function OldDate({ r }: { r: Row }) {
+  const { t, latest } = useApp();
+  return latest && +r.latest.date !== +latest ? <small>{t.ui.over.old(showDate(r.latest.date, t))}</small> : null;
+}
 /** One result: name, value, what it means, where it stands. */
 export function Reading({ r, className = "" }: { r: Row; className?: string }) {
-  const { t, lang, go, latest } = useApp();
+  const { lang, go } = useApp();
   return (
     <button type="button" className={`rd ${className}`} onClick={() => go({ at: "marker", id: r.id })}>
-      <span className="nm">{showName(r.marker, lang)}{latest && +r.latest.date !== +latest && <small>{t.ui.over.old(showDate(r.latest.date, t))}</small>}</span>
+      <span className="nm">{showName(r.marker, lang)}<OldDate r={r} /></span>
       <RowValue r={r} />
       <RowVerdict r={r} />
       <RowBar r={r} />
@@ -90,7 +96,7 @@ export function Strip({ rows }: { rows: Row[] }) {
 
 export function GroupTile({ g, current = false, strip = false, onClick }: { g: Group; current?: boolean; strip?: boolean; onClick: () => void }) {
   const { t, lang } = useApp();
-  const hot = g.rows.some((r) => isOff(r.verdict) || r.verdict.tone === "odd");
+  const hot = g.rows.some((r) => needsLook(r.verdict));
   return (
     <button type="button" className={`ty${hot ? " ty-hot" : ""}${current ? " ty-cur" : ""}`} aria-current={current || undefined} onClick={onClick}>
       <Plate system={g.system} />
@@ -113,9 +119,11 @@ export function ModeSwitch() {
 
 /** Title block of a screen; the heading takes focus when the screen opens. */
 export function Head({ title, children, actions }: { title: ReactNode; children?: ReactNode; actions?: ReactNode }) {
+  const h = useRef<HTMLHeadingElement>(null);
+  useEffect(() => headingReady(h.current), []);
   return (
     <header className="hd">
-      <div><h1 tabIndex={-1}>{title}</h1>{children}</div>
+      <div><h1 ref={h} tabIndex={-1}>{title}</h1>{children}</div>
       {actions && <div className="hd-a">{actions}</div>}
     </header>
   );
@@ -131,7 +139,11 @@ export function Modal({ title, help, onClose, children, foot, wide = false, tall
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
     ref.current?.showModal();
-    return () => before?.focus?.();
+    return () => {
+      before?.focus?.();
+      // The button that opened the dialog may be gone, together with what was deleted.
+      requestAnimationFrame(() => (!document.activeElement || document.activeElement === document.body) && focusHeading());
+    };
   }, []);
   const inner = (
     <>

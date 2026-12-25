@@ -32,7 +32,7 @@ export function Start() {
         <p className="mu">{s.formats}</p>
       </section>
       <div className="start-l">
-        {!inside && <button type="button" className="ln" onClick={() => go({ at: "cab" })}>{s.signIn}</button>}
+        {!inside && <button type="button" className="ln" onClick={() => go({ at: "signin" })}>{s.signIn}</button>}
         {!inside && <button type="button" className="ln" onClick={openExample}>{s.example}</button>}
         <p>{inside ? t.ui.note.cabinet : t.ui.note.guest} <button type="button" className="ln" onClick={() => ask({ k: "privacy" })}>{t.ui.privacy.link}</button></p>
       </div>

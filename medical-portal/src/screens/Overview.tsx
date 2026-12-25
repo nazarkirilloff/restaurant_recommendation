@@ -1,10 +1,9 @@
 import { useApp } from "../app/store";
-import { analyses } from "../lib/history";
 import { needsPerson } from "../lib/person";
-import { bySeverity, count, isOff, needsLook, type Group, type Row } from "../lib/rows";
+import { byLook, bySeverity, count, isOff, needsLook, type Group, type Row, type Tone } from "../lib/rows";
 import { showDate, showName, showPercent, showValue } from "../lib/show";
 import { Plate } from "../ui/marks";
-import { changeOf, GroupTile, groupTitle, Head, ModeSwitch, Reading, RowValue, RowVerdict, unitText } from "../ui/parts";
+import { changeOf, GroupTile, groupTitle, Head, ModeSwitch, OldDate, Reading, RowValue, RowVerdict, unitText } from "../ui/parts";
 
 /** With more than this many the farthest ones come first instead of a card per system. */
 const CALM = 6;
@@ -15,12 +14,20 @@ export function Overview() {
   const look = rows.filter((r) => needsLook(r.verdict));
   const off = rows.filter((r) => isOff(r.verdict));
   const ok = count(rows, "ok");
-  const other = rows.length - look.length - ok;
-  const title = off.length ? (target ? o.headTarget : o.head)(off.length) : look.length ? o.headOdd(look.length) : ok ? (target ? o.allTarget : o.allOk)(ok) : o.nothing;
+  const n = (k: Tone) => count(rows, k);
+  const s = t.ui.state;
+  // What the title doesn't say.
+  const rest = [
+    ok > 0 && look.length > 0 && o.rest(ok),
+    off.length > 0 && n("odd") > 0 && s.odd(n("odd")),
+    n("found") > 0 && s.found(n("found")),
+    n("none") > 0 && s.none(n("none")),
+  ].filter(Boolean).join(", ");
+  const title = off.length ? (target ? o.headTarget : o.head)(off.length) : look.length ? o.headOdd(look.length) : ok ? (target ? o.allTarget : o.allOk)(ok, ok === rows.length) : o.nothing;
   return (
     <>
       <Head title={title} actions={<ModeSwitch />}>
-        <p>{latest && o.date(showDate(latest, t))} {look.length > 0 ? o.rest(ok, other) : other > 0 && `${t.ui.state.none(other)}.`}</p>
+        <p>{latest && o.date(showDate(latest, t))} {rest && `${rest}.`}</p>
       </Head>
       {demo && <p className="note"><span>{t.ui.example.banner}</span><button type="button" className="ln" onClick={() => { closeGuest(); pickFile(); }}>{t.ui.example.leave}</button></p>}
       {!demo && file && needsPerson(file) && (
@@ -30,7 +37,7 @@ export function Overview() {
       <section className="zone" aria-label={o.systems}>
         <h2>{o.systems}</h2>
         <p>{o.legend}</p>
-        <div className="tiles">{groups.map((g) => <GroupTile key={g.id} g={g} strip onClick={() => go({ at: "list", sheet: g.rows[0].sheet, group: g.id })} />)}</div>
+        <div className="tiles">{groups.map((g) => <GroupTile key={g.id} g={g} strip onClick={() => go({ at: "list", sheet: [...g.rows].sort(byLook)[0].sheet, group: g.id })} />)}</div>
       </section>
       <div className="pair">
         <Changes off={off} />
@@ -86,7 +93,7 @@ function Many({ look }: { look: Row[] }) {
       <ul className="lines">
         {list.slice(3).map((r) => (
           <li key={r.id}>
-            <button type="button" onClick={() => go({ at: "marker", id: r.id })}><Plate system={r.system} /><span className="lines-n"><b>{showName(r.marker, lang)}</b><RowVerdict r={r} size={13} /></span><RowValue r={r} /></button>
+            <button type="button" onClick={() => go({ at: "marker", id: r.id })}><Plate system={r.system} /><span className="lines-n"><b>{showName(r.marker, lang)}</b><OldDate r={r} /><RowVerdict r={r} size={13} /></span><RowValue r={r} /></button>
           </li>
         ))}
       </ul>
@@ -95,7 +102,7 @@ function Many({ look }: { look: Row[] }) {
 }
 
 function Changes({ off }: { off: Row[] }) {
-  const { t, lang, view, mode, go } = useApp();
+  const { t, lang, go } = useApp();
   const o = t.ui.over;
   const list = off
     .flatMap((r) => {
@@ -104,8 +111,7 @@ function Changes({ off }: { off: Row[] }) {
     })
     .sort((a, b) => Math.abs(b.p) - Math.abs(a.p))
     .slice(0, 3);
-  if (!list.length || !view) return null;
-  const before = analyses(view, mode)[1];
+  if (!list.length) return null;
   const lo = Math.min(0, ...list.map((x) => x.p));
   const hi = Math.max(0, ...list.map((x) => x.p));
   const k = 48 / (hi - lo || 1);
@@ -113,7 +119,7 @@ function Changes({ off }: { off: Row[] }) {
   return (
     <section className="chg">
       <h2>{o.changes}</h2>
-      {before && <p className="mu">{o.changesSub(showDate(before.date, t))}</p>}
+      <p className="mu">{o.changesSub}</p>
       <ul>
         {list.map(({ r, c, p }) => {
           const [a, b] = r.marker.measurements.slice(-2);
@@ -121,7 +127,7 @@ function Changes({ off }: { off: Row[] }) {
           return (
             <li key={r.id}>
               <button type="button" onClick={() => go({ at: "marker", id: r.id })}>
-                <b className="nm">{showName(r.marker, lang)}</b>
+                <b className="nm">{showName(r.marker, lang)}<small>{o.since(showDate(c.since, t))}</small></b>
                 <strong>{(c.more ? o.more : o.fewer)(pct)}</strong>
                 <span className="mu">{c.more === (r.verdict.tone === "high") ? o.away : o.closer}</span>
                 {/* All slopes start on one line and share one scale. */}

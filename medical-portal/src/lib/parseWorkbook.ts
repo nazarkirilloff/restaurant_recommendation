@@ -3,7 +3,7 @@ import type { DataSheet, HealthEvent, InfoSheet, Person, Marker, Measurement, Pa
 import { localDate, parseDateText } from "./format";
 import { alternatives } from "./person";
 import { parseValue } from "./parseValue";
-import { isNumericRange, parseReferenceRange } from "./parseReferenceRange";
+import { isNumericRange, parseReferenceRange, rangeUnit } from "./parseReferenceRange";
 
 type Role = "nameEn" | "nameUa" | "category" | "standard" | "biohacker";
 
@@ -12,7 +12,7 @@ const ROLE_PATTERNS: [Role, RegExp][] = [
   ["nameEn", /^(marker|name|test|analyte|parameter)(\s*name)?\s*\(?(en)?\)?$/i],
   ["category", /^(category|panel|group|категорія|група)$/i],
   ["biohacker", /biohacker|optimal|target|оптимал/i],
-  ["standard", /^(reference|ref\.?|norm|range|норма|референс)/i],
+  ["standard", /^(standard|reference|ref\.?|norm|range|норма|референс)/i],
 ];
 
 const MAX_HEADER_SCAN = 10;
@@ -41,10 +41,20 @@ function cleanNumber(n: number): string {
   return String(Number(n.toPrecision(12)));
 }
 
-/** What the cell shows: Excel's formatted text when present, else the cleaned value. */
-function displayText(cell: Cell | undefined): string {
-  if (cell?.t === "n" && cell.w) return cell.w.trim();
-  return cellText(cell);
+/**
+ * A result as text. Excel's own text ("5.0") is kept only if it says exactly the
+ * same number: "4" for 4.4, "1,234" for 1234 or "9.0%" for 0.09 would be judged
+ * differently when the text is read again.
+ */
+function resultText(cell: Cell | undefined, percent: boolean): string {
+  if (typeof cell?.v !== "number") return cellText(cell);
+  const shown = cell.w?.trim() ?? "";
+  if (Number(shown) === cell.v) return shown;
+  // A percent cell holds 0.057 and shows 5.7%; which one is meant, the range tells.
+  const n = percent && /%/.test(typeof cell.z === "string" ? cell.z : shown) ? cell.v * 100 : cell.v;
+  // Results of formulas (1.6666666666666667) don't need more than six digits.
+  const digits = Math.abs(n) >= 1e6 || String(n).length < 9 ? 12 : 6;
+  return cleanNumber(Number(n.toPrecision(digits)));
 }
 
 /** A header cell is a date if it is an Excel date serial or ISO / dd.mm.yyyy text. */
@@ -150,12 +160,14 @@ function readDataSheet(
       if (!b.unit && s.unit) b.unit = s.unit;
     }
 
+    const unit = rangeUnit(standard) ?? rangeUnit(biohacker);
     const measurements: Measurement[] = [];
     for (const { col, date } of dateColumns) {
       const cell = cellAt(ws, r, col);
-      const value = parseValue(cell?.v);
+      const raw = resultText(cell, unit === undefined || /%/.test(unit));
+      const value = parseValue(raw);
       if (value.kind === "empty") continue;
-      measurements.push({ date, raw: displayText(cell), value });
+      measurements.push({ date, raw, value });
     }
     measurements.sort((a, b) => a.date.getTime() - b.date.getTime());
 

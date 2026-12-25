@@ -1,7 +1,11 @@
 import type { ParsedWorkbook } from "../types";
 import { addMarker, setResults, type NewMarker } from "./edit";
 import { rangeWithUnit } from "./labReport";
+import { ownUnit } from "./comparable";
 import type { MatchedRow } from "./matchMarker";
+import { rangeUnit } from "./parseReferenceRange";
+import { parseValue } from "./parseValue";
+import { isNumeric } from "./rows";
 
 /** A reviewed PDF row, as the user left it. */
 export interface ImportRow {
@@ -38,6 +42,9 @@ export function applyImport(wb: ParsedWorkbook, rows: ImportRow[], date: Date): 
       target = { sheet: r.match.sheet, marker: next.data.find((s) => s.name === r.match.sheet)!.markers.length - 1 };
       // Without a range nothing else records the unit, so keep it with the value.
       if (!marker.standard && r.match.row.unit) text = `${text} ${r.match.row.unit}`;
+    } else {
+      const m = next.data.find((s) => s.name === target!.sheet)!.markers[target.marker];
+      if (!rangeUnit(m.standard) && !rangeUnit(m.biohacker) && isNumeric(parseValue(text)) && r.match.row.unit && !ownUnit(text)) text = `${text} ${r.match.row.unit}`;
     }
     next = setResults(next, target.sheet, date, [{ marker: target.marker, text }]);
   }

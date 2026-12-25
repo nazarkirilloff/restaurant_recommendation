@@ -1,10 +1,17 @@
 export type RangeMode = "standard" | "biohacker";
 
+/** The limits if "1,100" in them means 1100 rather than 1.1; see lib/comparable.ts. */
+export interface Grouped {
+  low?: number;
+  high?: number;
+}
+
 export type ReferenceRange =
   | {
       kind: "between";
       low: number;
       high: number;
+      grouped?: Grouped;
       unit?: string;
       note?: string;
       raw: string;
@@ -12,6 +19,7 @@ export type ReferenceRange =
   | {
       kind: "lt" | "lte";
       high: number;
+      grouped?: Grouped;
       unit?: string;
       note?: string;
       raw: string;
@@ -19,6 +27,7 @@ export type ReferenceRange =
   | {
       kind: "gt" | "gte";
       low: number;
+      grouped?: Grouped;
       unit?: string;
       note?: string;
       raw: string;
@@ -38,6 +47,8 @@ export type ReferenceRange =
       kind: "none";
       /** The file's range is for someone else, e.g. "men"; see lib/person.ts. */
       otherGroup?: string;
+      /** The text can be read in two ways ("<1,000"), so nothing is judged by it. */
+      unclear?: true;
       /** Known even though no range applies. */
       unit?: string;
       /** e.g. "past infection — immunity" from "N/A (past infection — immunity)". */
@@ -76,6 +87,8 @@ export interface Marker {
   measurements: Measurement[];
   /** Full cell text where a cell lists ranges for several groups. */
   source?: { standard?: string; biohacker?: string };
+  /** Several of those ranges could apply, because the sex or age isn't known. */
+  options?: Partial<Record<RangeMode, ReferenceRange[]>>;
 }
 
 export interface DataSheet {

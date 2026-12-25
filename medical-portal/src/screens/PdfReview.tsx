@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useApp } from "../app/store";
 import { isoDay } from "../lib/dates";
+import { commaOf, ownUnit, typed } from "../lib/comparable";
 import { emptyWorkbook, resultOn, toMarker } from "../lib/edit";
 import { parseDateText } from "../lib/format";
 import { applyImport, newMarkerFor, type ImportRow } from "../lib/importRows";
@@ -19,6 +20,7 @@ export function PdfImport({ file, onClose }: { file: File; onClose: () => void }
   const [workbook] = useState(() => (open && !demo ? open : emptyWorkbook()));
   // Same order as `workbook`, with the ranges that hold for this person.
   const [judged] = useState(() => forPerson(workbook));
+  const [comma] = useState(() => commaOf(workbook));
   const [rows, setRows] = useState<ImportRow[] | null>(null);
   const [error, setError] = useState<PdfError | null>(null);
   const [day, setDay] = useState("");
@@ -77,9 +79,10 @@ export function PdfImport({ file, onClose }: { file: File; onClose: () => void }
               const { row } = r.match;
               const marker = r.target ? workbook.data.find((s) => s.name === r.target!.sheet)!.markers[r.target.marker] : null;
               const fresh = newMarkerFor(r.match, workbook);
-              const judgeBy = marker ? judged.data.find((s) => s.name === r.target!.sheet)!.markers[r.target!.marker] : toMarker(fresh, r.match.sheet);
+              const target = marker ? judged.data.find((s) => s.name === r.target!.sheet)!.markers[r.target!.marker] : toMarker(fresh, r.match.sheet);
               const unit = marker ? (rangeUnit(marker.standard) ?? rangeUnit(marker.biohacker)) : row.unit;
-              const value = parseValue(r.value);
+              // What applyImport will save: a marker without a range gets the unit of the report.
+              const { value, marker: judgeBy } = typed(unit || !row.unit || ownUnit(r.value) ? r.value : `${r.value} ${row.unit}`, target, comma);
               const existing = marker ? resultOn(marker, date) : "";
               const auto = valueFor(row, marker);
               const notes = [
@@ -108,7 +111,7 @@ export function PdfImport({ file, onClose }: { file: File; onClose: () => void }
                   </div>
                   <div className="pdf-v">
                     <input className="in" aria-label={t.pdf.value(row.name)} value={r.value} maxLength={60} onChange={(e) => change(i, { value: e.target.value })} /> <span className="mu">{showUnit(unit, lang)}</span>
-                    {r.use && value.kind !== "empty" && <VerdictLine v={judge(value, judgeBy, "standard")} words={judgeBy.standard.kind === "qualitative"} size={13} />}
+                    {r.use && value.kind !== "empty" && <VerdictLine v={judge(value, judgeBy, "standard")} source="standard" words={judgeBy.standard.kind === "qualitative"} size={13} />}
                   </div>
                 </li>
               );

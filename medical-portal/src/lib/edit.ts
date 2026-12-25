@@ -41,11 +41,14 @@ function replaceSheet(wb: ParsedWorkbook, name: string, change: (s: DataSheet) =
 
 function withResult(marker: Marker, date: Date, text: string): Marker {
   const value = parseValue(text);
-  const rest = marker.measurements.filter((m) => !sameDay(m.date, date));
+  // A day may have two results (morning and evening); the one shown in the editor is the first.
+  const at = marker.measurements.findIndex((m) => sameDay(m.date, date));
+  const rest = marker.measurements.filter((_, i) => i !== at);
   if (value.kind === "empty") {
     return rest.length === marker.measurements.length ? marker : { ...marker, measurements: rest };
   }
   const added: Measurement = { date, raw: text.replace(/\s+/g, " ").trim(), value };
+  if (at >= 0) return { ...marker, measurements: marker.measurements.map((m, i) => (i === at ? added : m)) };
   return { ...marker, measurements: [...rest, added].sort((a, b) => +a.date - +b.date) };
 }
 

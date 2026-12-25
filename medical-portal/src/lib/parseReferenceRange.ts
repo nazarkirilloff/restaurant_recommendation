@@ -37,6 +37,9 @@ function splitNotes(raw: string): { body: string; note?: string } {
   return { body, note: notes.length ? notes.join("; ") : undefined };
 }
 
+/** 1100 for "1,100", which may also be 1.1 written with a decimal comma. */
+const thousands = (text: string) => (/^[1-9]\d{0,2},\d{3}$/.test(text) ? Number(text.replace(",", "")) : undefined);
+
 /**
  * Parses a reference-range cell. Recognized forms:
  *   "3.9–5.6 mmol/L", "0-16 µmol/L", "<5.0 mmol/L", "≥75 nmol/L", ">90 (higher = better)",
@@ -56,17 +59,20 @@ export function parseReferenceRange(input: unknown): ReferenceRange {
   let m = OP_RE.exec(wordsToSymbols(body));
   if (m) {
     const value = toNumber(m[2]);
+    const big = thousands(m[2]);
+    const high = big && { grouped: { high: big } };
+    const low = big && { grouped: { low: big } };
     const unit = m[3].trim() || undefined;
     switch (m[1]) {
       case "<":
-        return { kind: "lt", high: value, unit, note, raw };
+        return { kind: "lt", high: value, ...high, unit, note, raw };
       case "<=":
       case "≤":
-        return { kind: "lte", high: value, unit, note, raw };
+        return { kind: "lte", high: value, ...high, unit, note, raw };
       case ">":
-        return { kind: "gt", low: value, unit, note, raw };
+        return { kind: "gt", low: value, ...low, unit, note, raw };
       default:
-        return { kind: "gte", low: value, unit, note, raw };
+        return { kind: "gte", low: value, ...low, unit, note, raw };
     }
   }
 
@@ -74,6 +80,10 @@ export function parseReferenceRange(input: unknown): ReferenceRange {
   if (m) {
     let low = toNumber(m[1]);
     let high = toNumber(m[2]);
+    const [bigLow, bigHigh] = [thousands(m[1]), thousands(m[2])];
+    // "200–1,100" makes sense in one way only.
+    if (low > high && (bigLow ?? low) <= (bigHigh ?? high)) [low, high] = [bigLow ?? low, bigHigh ?? high];
+    else if (bigLow || bigHigh) return { kind: "between", low, high, grouped: { low: bigLow ?? low, high: bigHigh ?? high }, unit: m[3].trim() || undefined, note, raw };
     if (low > high) [low, high] = [high, low];
     return { kind: "between", low, high, unit: m[3].trim() || undefined, note, raw };
   }

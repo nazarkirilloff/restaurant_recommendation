@@ -3,7 +3,7 @@ import { useApp } from "../app/store";
 import type { Route } from "../app/router";
 import { Door, Icon, type IconName } from "../ui/marks";
 
-const HOME: Record<string, Route["at"][]> = { over: ["over"], list: ["list", "marker"], dyn: ["dyn"], rep: ["rep"], cab: ["cab", "create", "recover"] };
+const HOME: Record<string, Route["at"][]> = { over: ["over"], list: ["list", "marker"], dyn: ["dyn"], rep: ["rep"], cab: ["cab", "signin", "create", "recover"] };
 
 export function Shell({ children, toast }: { children: ReactNode; toast: string | null }) {
   const { t, route, go, ask, cab, file, newKey } = useApp();

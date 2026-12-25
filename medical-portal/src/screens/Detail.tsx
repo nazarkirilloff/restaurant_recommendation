@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { headingReady } from "../app/router";
 import { useApp } from "../app/store";
 import type { Explanation } from "../data/markerExplanations";
 import { history, okSince, room } from "../lib/history";
 import { fullName, showDate, showName, showPercent, showRange, showUnit, showValue } from "../lib/show";
+import { rangeUnit } from "../lib/parseReferenceRange";
 import { isOff, needsLook } from "../lib/rows";
 import { NormBar } from "../ui/NormBar";
 import { HistoryChart } from "../ui/HistoryChart";
@@ -10,10 +12,12 @@ import { Icon, Plate } from "../ui/marks";
 import { changeOf, groupTitle, hasLimits, isWord, RowValue, RowVerdict, unitText, VerdictLine } from "../ui/parts";
 
 export function Detail({ id }: { id: string }) {
-  const { t, lang, rows, mode, view, back, go, ask, demo } = useApp();
+  const { t, lang, rows, view, back, go, ask, demo } = useApp();
   const d = t.ui.detail;
   const r = rows.find((x) => x.id === id);
   const [about, setAbout] = useState<Explanation | null | undefined>(undefined);
+  const h = useRef<HTMLHeadingElement>(null);
+  useEffect(() => headingReady(h.current), []);
   const nameEn = r?.marker.nameEn ?? "";
   useEffect(() => {
     let on = true;
@@ -23,7 +27,7 @@ export function Detail({ id }: { id: string }) {
   // Deleted meanwhile, here or on another device.
   if (!r) return <><header className="hd"><div><h1 tabIndex={-1}>{t.ui.list.title}</h1></div></header><button type="button" className="ln" onClick={() => go({ at: "list" })}>{d.back}</button></>;
   const m = r.marker;
-  const points = history(m, mode);
+  const points = history(m, r.source);
   const words = r.range.kind === "qualitative";
   const c = changeOf(r, lang);
   const since = okSince(points);
@@ -32,13 +36,19 @@ export function Detail({ id }: { id: string }) {
   const target = r.source === "biohacker";
   const both = m.biohacker.kind !== "none" && m.standard.kind !== "none";
   const tell = r.verdict.soft ? null : r.verdict.tone === "high" ? about?.high : r.verdict.tone === "low" ? about?.low : null;
+  const story = [
+    c === "same" ? d.sameAs(showDate(m.measurements.at(-2)!.date, t)) : c ? d.change(c.text, c.more, showDate(c.since, t)) : m.measurements.length < 2 && d.one,
+    since && points.length > 1 && +since !== +r.latest.date && !words && (target ? d.sinceTarget : d.since)(showDate(since, t)),
+  ].filter(Boolean).join(". ");
+  const options = r.verdict.unsure ? (m.options?.[r.source] ?? []) : [];
+  const medical = options.length ? [] : [m.standard];
   const censored = r.latest.value.kind === "operator" ? (/[<≤]/.test(r.latest.value.op) ? d.limitBelow : d.limitAbove) : null;
   return (
     <div className="dt">
       <header className={`pt sys-${r.system} dt-h`}>
         <Plate system={r.system} className="bare" />
         <button type="button" className="dt-k" onClick={back}><Icon name="back" size={20} />{groupTitle({ system: r.system, sheet: r.sheet, category: m.category }, t, lang)}</button>
-        <h1 tabIndex={-1}>{showName(m, lang)}</h1>
+        <h1 ref={h} tabIndex={-1}>{showName(m, lang)}</h1>
         <p>{fullName(m, lang) || (lang === "uk" ? "" : m.nameUa)}</p>
       </header>
       <section className="dt-v">
@@ -53,15 +63,13 @@ export function Detail({ id }: { id: string }) {
             <NormBar value={r.latest} range={r.range} verdict={r.verdict} target={target} />
           </div>
         )}
+        {r.verdict.unsure && !demo && <button type="button" className="ln" onClick={() => ask({ k: "person" })}>{t.ui.set.neededButton}</button>}
         {both && !target && !isWord(r) && <p className="mu">{d.personal}: {showRange(m.biohacker, t, lang)} {showUnit("unit" in m.biohacker ? m.biohacker.unit : "", lang)}</p>}
         {near !== null && near >= 0 && <p className="mu">{d.room(showPercent(near, t, lang))}</p>}
       </section>
       <section className="dt-c">
         <h2>{d.trend}</h2>
-        <p>
-          {c === "same" ? d.sameAs(showDate(m.measurements.at(-2)!.date, t)) : c ? d.change(c.text, c.more, showDate(c.since, t)) : m.measurements.length < 2 ? d.one : ""}
-          {since && points.length > 1 && +since !== +r.latest.date && !words && `. ${(target ? d.sinceTarget : d.since)(showDate(since, t))}`}
-        </p>
+        <p>{story}</p>
         <HistoryChart name={showName(m, lang)} points={points} range={r.range} unit={unit} target={target} events={view?.events} height={290} />
       </section>
       <section className="dt-t">
@@ -69,16 +77,16 @@ export function Detail({ id }: { id: string }) {
         {about === undefined ? null : about ? <><p>{about.summary}</p>{tell && <p>{tell}</p>}</> : <p className="mu">{d.noText}</p>}
         <h2>{d.source}</h2>
         <dl>
-          {m.standard.kind !== "none" && <div><dt>{d.medical}</dt><dd>{showRange(m.standard, t, lang)} {!words && unit}{m.standard.note && <small>{m.standard.note}</small>}</dd></div>}
-          {m.biohacker.kind !== "none" && <div><dt>{d.personal}</dt><dd>{showRange(m.biohacker, t, lang)} {!words && unit}{m.biohacker.note && <small>{m.biohacker.note}</small>}</dd></div>}
+          {[...options, ...medical].map((x, i) => x.kind !== "none" && <div key={i}><dt>{options.length && target ? d.personal : d.medical}</dt><dd>{showRange(x, t, lang)} {showUnit(rangeUnit(x), lang)}{x.note && <small>{x.note}</small>}</dd></div>)}
+          {!(options.length && target) && m.biohacker.kind !== "none" && <div><dt>{d.personal}</dt><dd>{showRange(m.biohacker, t, lang)} {showUnit(rangeUnit(m.biohacker), lang)}{m.biohacker.note && <small>{m.biohacker.note}</small>}</dd></div>}
         </dl>
-        <p className="mu">{m.standard.kind === "none" && "otherGroup" in m.standard && m.standard.otherGroup ? d.otherGroup(m.standard.otherGroup) : m.standard.kind === "none" ? d.noRange : `${d.yourFile[0].toUpperCase()}${d.yourFile.slice(1)}.`} {t.ui.over.disclaimer}</p>
+        <p className="mu">{m.standard.kind === "none" && "otherGroup" in m.standard && m.standard.otherGroup ? d.otherGroup(m.standard.otherGroup) : m.standard.kind === "none" && m.standard.unclear ? d.unclear(m.standard.raw) : m.standard.kind === "none" ? d.noRange : `${d.yourFile[0].toUpperCase()}${d.yourFile.slice(1)}.`} {t.ui.over.disclaimer}</p>
       </section>
       <section className="dt-l">
         <h2>{d.results}</h2>
         <ul>
-          {[...points].reverse().map((p) => (
-            <li key={+p.m.date}>
+          {[...points].reverse().map((p, i) => (
+            <li key={i}>
               <span>{showDate(p.m.date, t)}</span>
               <b>{showValue(p.m.raw, lang)}</b>
               <VerdictLine v={p.verdict} source={r.source} words={words} size={isOff(p.verdict) || needsLook(p.verdict) ? 13 : 11} />

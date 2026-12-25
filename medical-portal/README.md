@@ -28,11 +28,19 @@ person's device before it is sent:
 - Changes from several devices are merged item by item, also after working offline.
 - On a device where the person chose to stay signed in, an encrypted copy is kept under a
   key the browser won't export. Signing out deletes it.
+  If a session ends while changes are still unsent, they stay as ciphertext without a key
+  until the same person signs in again.
+- Every request names the account the page belongs to (`X-Cabinet`), so two people in two
+  tabs of one browser can't write into each other's cabinet. The header also keeps other
+  sites from calling the API with the person's cookie.
 - Password guessing is limited per cabinet and per network address.
 
 What this can't do: whoever controls the site could serve different code, as with any
 encryption in a web page. The code is open so it can be checked. The server still learns
-that a cabinet exists, its size, the number of devices, and when they connect.
+that a cabinet exists, its size, the number of devices, and when they connect. A dishonest
+server could show a *new* device an older version of the vault (devices already signed in
+notice). A large distributed flood of guesses can keep new devices from signing in for a
+while; devices already signed in are not affected.
 
 The whole design is described in `src/cabinet/crypto.ts` and `server/api.ts`.
 
@@ -79,6 +87,10 @@ The whole design is described in `src/cabinet/crypto.ts` and `server/api.ts`.
 - **Medical range ⇄ biohacker targets** from the file; ranges by sex and age
   (`135–175 g/L (men); 120–155 g/L (women 18–50)`); **SI ⇄ US units** for 22 markers.
   The portal has no ranges of its own: without one in the file there is no verdict
+- **No guessing**: results and ranges are brought to one unit first. Where units don't
+  convert, `<1,000` can be read in two ways, or the range depends on an unknown sex or age,
+  the portal says so and gives no verdict. A positive test for something that should be
+  absent is "found", never "in range"
 - **Lab PDFs**: rows are recognised without relying on one laboratory's layout, and every
   line is shown for checking before it is added. Scans and protected files are not supported
 - English / Українська, light and dark, phone to desktop, keyboard and screen reader;
@@ -114,12 +126,12 @@ node scripts/check-headers.mjs https://<address>/
 - **Never change or lose `CABINET_SECRET`**: password proofs and wrapped keys depend on it,
   so every password would stop working (recovery keys still open the data).
 - Use a dedicated address: pages on one origin share storage.
-- Erased cabinets may stay in the host's automatic database backups for some days, encrypted.
+- Erased cabinets may stay in the host's automatic database backups for up to 30 days, encrypted.
 - Requests are handled in the data centre nearest to the visitor; only storage is in the EU.
 - Before inviting other people: a privacy policy, and advice on health-data law (GDPR).
 
 Any other host works if it sends the headers in `dist/_headers`, answers `/api/*` with
-`server/api.ts` (see `server/node.ts` for SQLite) and uses HTTPS.
+`server/api.ts` (see `server/node.ts` for SQLite), calls its `tidy()` once a day and uses HTTPS.
 
 ## File format
 
@@ -168,7 +180,7 @@ Test fixtures (synthetic data, regenerate with `npm run fixture`):
 
 ## Layout
 
-- `src/lib/` — parsing, ranges, verdicts, history, units, search (no UI; tested)
+- `src/lib/` — parsing, ranges, units (`comparable.ts`), verdicts, history, units, search (no UI; tested)
 - `src/cabinet/` — encryption, sync, the only network code
 - `src/app/`, `src/screens/`, `src/ui/` — state and routes, screens, shared parts
 - `src/i18n/` — all texts, English and Ukrainian (a missing translation fails the build)

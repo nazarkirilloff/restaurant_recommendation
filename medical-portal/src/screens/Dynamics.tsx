@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useApp } from "../app/store";
 import { analyses, courses, history, okSince, room, type Course, type Moved } from "../lib/history";
 import { isNumeric } from "../lib/rows";
-import { showDate, showName, showPercent, showValue } from "../lib/show";
+import { showDate, showName, showPercent, showValue, showVerdict } from "../lib/show";
 import { HistoryChart } from "../ui/HistoryChart";
 import { NormBar } from "../ui/NormBar";
 import { Plate, Sign, signOf } from "../ui/marks";
@@ -18,7 +18,7 @@ export function Dynamics({ id }: { id?: string }) {
     if (period === "all" || !latest) return undefined;
     return new Date(latest.getFullYear() - (period === "y2" ? 2 : 1), latest.getMonth(), latest.getDate());
   }, [period, latest]);
-  const all = useMemo(() => courses(rows, mode, from), [rows, mode, from]);
+  const all = useMemo(() => courses(rows, from), [rows, from]);
   const days = useMemo(() => (view ? analyses(view, mode).filter((a) => !from || a.date >= from) : []), [view, mode, from]);
 
   const chartable = useMemo(
@@ -33,7 +33,7 @@ export function Dynamics({ id }: { id?: string }) {
   const first = days.at(-1);
 
   if (!row || !here) return <Head title={d.title}><p>{d.needTwoText}</p></Head>;
-  const points = history(row.marker, mode, from);
+  const points = history(row.marker, row.source, from);
   const numeric = points.filter((p) => isNumeric(p.m.value));
   const since = okSince(numeric);
   const near = row.verdict.tone === "ok" && row.latest.value.kind === "number" ? room(row.latest.value.numeric, row.range) : null;
@@ -57,7 +57,7 @@ export function Dynamics({ id }: { id?: string }) {
             </select>
           </div>
           <nav className="dy-l" aria-label={d.marker}>
-            {here.rows.map((r) => <button key={r.id} type="button" className={r === row ? "on" : ""} aria-current={r === row || undefined} onClick={() => pick(r.id)}><span>{showName(r.marker, lang)}</span><Sign kind={signOf(r.verdict)} size={12} /></button>)}
+            {here.rows.map((r) => <button key={r.id} type="button" className={r === row ? "on" : ""} aria-current={r === row || undefined} onClick={() => pick(r.id)}><span>{showName(r.marker, lang)}<span className="vh">, {showVerdict(r.verdict, t, lang, { target: r.source === "biohacker" })}</span></span><Sign kind={signOf(r.verdict)} size={12} /></button>)}
           </nav>
           <select className="dy-s" aria-label={d.marker} value={row.id} onChange={(e) => pick(e.target.value)}>
             {here.rows.map((r) => <option key={r.id} value={r.id}>{showName(r.marker, lang)}</option>)}

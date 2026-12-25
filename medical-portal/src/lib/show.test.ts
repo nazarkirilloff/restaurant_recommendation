@@ -38,6 +38,6 @@ describe("display in the interface language", () => {
     expect(showVerdict(v, STRINGS.en, "en", { target: true })).toBe("42% above the target");
     expect(showDate(new Date(2026, 10, 22), STRINGS.uk)).toBe("22\u00a0лист.\u00a02026");
     expect(showNumber(0.1 + 0.2, "uk")).toBe("0,3");
-    expect(showNumber(12345.6, "en")).toBe("12346");
+    expect(showNumber(12345.6, "en")).toBe("12345.6");
   });
 });

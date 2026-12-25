@@ -14,7 +14,7 @@ export const history = (marker: Marker, mode: RangeMode, from?: Date): Point[] =
 export function room(v: number, range: ReferenceRange): number | null {
   const lo = lowOf(range);
   const hi = highOf(range);
-  const d = [...(lo ? [((v - lo) / lo) * 100] : []), ...(hi ? [((hi - v) / hi) * 100] : [])];
+  const d = [...(lo ? [((v - lo) / Math.abs(lo)) * 100] : []), ...(hi ? [((hi - v) / Math.abs(hi)) * 100] : [])];
   return d.length ? Math.min(...d) : null;
 }
 
@@ -29,11 +29,12 @@ export interface Moved {
  * "near" only describes distance, it is not a medical sign: always in range,
  * now under 20 % from a limit and at least 10 points closer than at first.
  */
-export function courses(rows: Row[], mode: RangeMode, from?: Date): Record<Course, Moved[]> {
+export function courses(rows: Row[], from?: Date): Record<Course, Moved[]> {
   const out: Record<Course, Moved[]> = { returned: [], left: [], near: [], calm: [], out: [] };
   for (const row of rows) {
-    const points = history(row.marker, mode, from).filter((p) => isNumeric(p.m.value) && (isOff(p.verdict) || p.verdict.tone === "ok"));
-    if (points.length < 2) continue;
+    const points = history(row.marker, row.source, from).filter((p) => isNumeric(p.m.value) && (isOff(p.verdict) || p.verdict.tone === "ok"));
+    // "<50" against "<34" can't be judged: then nothing is known about where the marker is now.
+    if (points.length < 2 || points.at(-1)!.m.date < row.latest.date) continue;
     const off = points.map((p) => isOff(p.verdict));
     const now = off.at(-1)!;
     const value = (p: Point) => (p.m.value.kind === "number" ? room(p.m.value.numeric, row.range) : null);
@@ -101,6 +102,7 @@ export interface Pair {
   marker: Marker;
   sheet: string;
   range: ReferenceRange;
+  source: RangeMode;
   a: Point;
   b: Point;
   kind: "returned" | "left" | "off" | "ok" | "other";
@@ -108,7 +110,7 @@ export interface Pair {
 
 /** Markers tested on both days. */
 export function comparePair(wb: ParsedWorkbook, rows: Row[], mode: RangeMode, a: string, b: string): Pair[] {
-  const range = new Map(rows.map((r) => [r.marker, r.range]));
+  const row = new Map(rows.map((r) => [r.marker, r]));
   return wb.data.flatMap((s) =>
     s.markers.flatMap((marker): Pair[] => {
       const on = (day: string): Point | null => {
@@ -120,7 +122,7 @@ export function comparePair(wb: ParsedWorkbook, rows: Row[], mode: RangeMode, a:
       if (!x || !y) return [];
       const judged = [x, y].every((p) => isOff(p.verdict) || p.verdict.tone === "ok");
       const [p, q] = [isOff(x.verdict), isOff(y.verdict)];
-      return [{ marker, sheet: s.name, range: range.get(marker) ?? marker.standard, a: x, b: y, kind: !judged ? "other" : p && q ? "off" : p ? "returned" : q ? "left" : "ok" }];
+      return [{ marker, sheet: s.name, range: row.get(marker)?.range ?? marker.standard, source: row.get(marker)?.source ?? "standard", a: x, b: y, kind: !judged ? "other" : p && q ? "off" : p ? "returned" : q ? "left" : "ok" }];
     }),
   );
 }

@@ -22,7 +22,7 @@ export function Cabinet({ route }: { route: Extract<Route, { at: "cab" }> }) {
     return (
       <>
         <Head title={t.ui.arch.title}><p>{t.ui.sync.here}</p></Head>
-        <section className="dkc dkc-w"><div><h2>{t.ui.unsaved.title}</h2><p>{t.ui.unsaved.text}</p></div><button type="button" className="bt b3" onClick={() => go({ at: "create" })}>{t.ui.unsaved.create}</button></section>
+        <section className="dkc dkc-w"><div><h2>{t.ui.unsaved.title}</h2><p>{t.ui.unsaved.text}</p></div><button type="button" className="bt b3" onClick={() => go({ at: "create" })}>{t.ui.unsaved.create}</button><button type="button" className="ln" onClick={() => go({ at: "signin" })}>{t.ui.arch.signIn}</button></section>
         {latest && <Archive />}
         <section className="col gd"><Table /></section>
       </>

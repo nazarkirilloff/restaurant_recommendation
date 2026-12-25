@@ -26,7 +26,8 @@ export function NormBar({ value, range, verdict, target = false, first }: Props)
   const kind = target ? t.ui.verdict.target : t.ui.verdict.range;
   const label = [
     first && `${t.ui.dyn.first} ${showValue(first.raw, lang)}, ${t.ui.dyn.last} ${showValue(value.raw, lang)}`,
-    showVerdict(verdict, t, lang, { target }),
+    // Without an earlier result the verdict always stands beside the bar.
+    first && showVerdict(verdict, t, lang, { target }),
     `${kind} ${showRange(range, t, lang)}`,
   ].filter(Boolean).join(", ");
   return (

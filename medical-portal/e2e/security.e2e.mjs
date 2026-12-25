@@ -41,6 +41,7 @@ await suite("security", async ({ check, site, browser }) => {
       await page.setInputFiles("input[type=file]", f);
       check(`hostile: ${label} handled`, await a.loaded().then(() => true, () => false));
       await a.go("Markers");
+      await page.locator(".pick button").first().waitFor();
       for (const g of await page.locator(".pick button").all()) {
         await g.click();
         text += await page.locator("body").innerText();

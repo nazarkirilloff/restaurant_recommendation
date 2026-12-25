@@ -104,9 +104,9 @@ describe("convertWorkbook", () => {
       ],
     };
     const m = convertWorkbook(wb, "us").data[0].markers[0];
-    // 4.99 mmol/L → 192.96 → shown "193"; limit 5.0 → 193.35 → shown "<193". Still in range.
-    expect(m.measurements[0].raw).toBe("193");
-    expect(formatRange(m.standard)).toBe("<193 mg/dL");
+    // 4.99 mmol/L is 192.96 and the limit 193.35: "193, below 193, in range" would make no sense.
+    expect(m.measurements[0].raw).toBe("193.0");
+    expect(formatRange(m.standard)).toMatch(/^<193\.[34] mg\/dL$/);
     expect(flagStatus(m.measurements[0].value, m.standard)).toBe("normal");
   });
 

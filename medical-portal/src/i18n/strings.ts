@@ -85,7 +85,6 @@ const en = {
     months: (n: number) => `${n} months`,
     since: (date: string) => `last on ${date}`,
     none: "Everything was tested within this period.",
-    attention: "last result out of range",
     remind: "Remind me on",
     names: "Include marker names in the reminder",
     namesHint: "Calendars often sync to the cloud. Without this, the reminder just says “Lab tests”.",
@@ -138,7 +137,7 @@ const en = {
     noResultSheets: () => ({
       message: "No result sheets found in this file.",
       detail:
-        "Expected a header row with a marker-name column (e.g. “Marker EN”) followed by date columns such as 2024-03-11, one row per marker.",
+        "The table needs a column with marker names and columns with dates, such as 2024-03-11. If yours is different, enter the results by hand.",
     }),
   } satisfies Record<ParseErrorCode, (ext?: string) => { message: string; detail?: string }>,
   row: { date: "Date", value: "Value" },
@@ -175,7 +174,7 @@ const uk: Strings = {
     errors: {
       password: "Цей PDF захищено паролем. Збережіть копію без пароля і спробуйте ще раз.",
       unreadable: "Не вдалося прочитати цей PDF.",
-      scan: "Цей PDF: скан (зображення), тексту в ньому немає. Введіть результати вручну або попросіть у лабораторії електронну версію.",
+      scan: "Цей PDF є сканом (зображенням), тексту в ньому немає. Введіть результати вручну або попросіть у лабораторії електронну версію.",
       noRows: "У цьому PDF не розпізнано результатів. Введіть їх вручну: можливо, портал ще не знає такого бланка.",
       tooLarge: "Цей PDF більший за 20 МБ.",
     },
@@ -209,7 +208,7 @@ const uk: Strings = {
     marker: "Показник",
     change: "Зміна",
     none: "Жоден показник не здавали в обидві ці дати.",
-    onlyOne: "Для порівняння на цьому аркуші потрібні результати щонайменше за дві дати.",
+    onlyOne: "Для порівняння потрібні результати щонайменше за дві дати.",
     skipped: (n: number) => `${n} ${plural("uk", n, { one: "показник здавали", few: "показники здавали", many: "показників здавали" })} лише в одну з цих дат.`,
   },
   retest: {
@@ -219,7 +218,6 @@ const uk: Strings = {
     months: (n: number) => `${n} ${plural("uk", n, { one: "місяць", few: "місяці", many: "місяців" })}`,
     since: (date: string) => `востаннє ${date}`,
     none: "За цей період здано все.",
-    attention: "останній результат поза нормою",
     remind: "Нагадати",
     names: "Додати назви показників у нагадування",
     namesHint: "Календарі часто синхронізуються з хмарою. Без цього в нагадуванні буде лише «Здати аналізи».",
@@ -231,17 +229,17 @@ const uk: Strings = {
     help: "Залиште поле порожнім, якщо показник не здавали. Очищене значення буде видалено.",
     close: "Закрити",
     date: "Дата аналізу",
-    sheet: "Аркуш",
+    sheet: "Вид аналізу",
     previous: (value: string, date: string) => `раніше: ${value} (${date})`,
-    noMarkers: "На цьому аркуші ще немає показників. Додайте перший нижче, з нормою з вашого бланка.",
+    noMarkers: "Тут ще немає показників. Додайте перший нижче, з нормою з вашого бланка.",
     addMarker: "Додати показник",
     add: "Додати показник",
-    fields: { nameEn: "Назва", nameUa: "Назва українською (необов’язково)", category: "Категорія", standard: "Референтний діапазон", biohacker: "Особиста ціль (необов’язково)" },
+    fields: { nameEn: "Назва", nameUa: "Назва українською (необов’язково)", category: "Категорія", standard: "Норма", biohacker: "Ціль біохакера (необов’язково)" },
     examples: { nameEn: "Ferritin", nameUa: "Феритин", category: "Залізо", standard: "30–400 нг/мл", biohacker: "100–200 нг/мл" },
-    duplicate: "На цьому аркуші вже є показник із такою назвою.",
+    duplicate: "Тут уже є показник із такою назвою.",
     textRange: (text: string) => `Норму буде прочитано як текст: «${text}». Для чисел пишіть, напр., 30–400 нг/мл або <5,0 ммоль/л.`,
     noRange: "Без норми результати зберігаються, але не оцінюються.",
-    badDate: "Оберіть дату, що не в майбутньому.",
+    badDate: "Дата не може бути в майбутньому.",
     cancel: "Скасувати",
     save: "Зберегти",
     discard: "Відкинути введене?",
@@ -250,7 +248,7 @@ const uk: Strings = {
   errors: {
     unsupportedType: (ext?: string) => ({
       message: `Непідтримуваний тип файлу${ext ? ` «.${ext}»` : ""}.`,
-      detail: "Завантажте файл .xlsx, .numbers, .csv або .pdf.",
+      detail: "Відкрийте файл .xlsx, .numbers, .csv або .pdf.",
     }),
     tooLarge: () => ({
       message: "Файл завеликий.",
@@ -272,7 +270,7 @@ const uk: Strings = {
     noResultSheets: () => ({
       message: "У файлі не знайдено аркушів із результатами.",
       detail:
-        "Очікується рядок заголовків зі стовпцем назви показника (напр. «Marker EN») і стовпцями дат, як-от 2024-03-11; один рядок на показник.",
+        "У таблиці мають бути стовпець із назвами показників і стовпці з датами, наприклад 2024-03-11. Якщо ваша таблиця інша, введіть результати вручну.",
     }),
   },
   row: { date: "Дата", value: "Значення" },

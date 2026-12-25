@@ -4,9 +4,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { cabinet } from "../cabinet/browser";
 import type { CabinetState } from "../cabinet/cabinet";
-import { clashes, combine, emptyDoc, getWorkbook, newPersonId, profiles, putWorkbook, type Profile, type VaultDoc } from "../cabinet/vaultDoc";
+import { clashes, combine, emptyDoc, getWorkbook, newPersonId, profiles, putWorkbook, sameWorkbook, type Profile, type VaultDoc } from "../cabinet/vaultDoc";
 import { useI18n } from "../i18n/I18n";
 import type { Lang, Strings } from "../i18n/strings";
+import { comparable } from "../lib/comparable";
 import { emptyWorkbook } from "../lib/edit";
 import { forPerson } from "../lib/person";
 import { buildRows, groupRows, type Group, type Row } from "../lib/rows";
@@ -122,7 +123,7 @@ function useSetting<T extends string>(key: string, values: readonly T[], initial
 export function AppProvider({ children }: { children: (toastText: string | null) => ReactNode }) {
   const { t, lang } = useI18n();
   const router = useRouter();
-  const { go } = router;
+  const { go: goTo } = router;
   const cab = useSyncExternalStore(cabinet.subscribe, () => cabinet.state);
   const [guest, setGuest] = useState<{ wb: ParsedWorkbook; demo: boolean; typed: boolean } | null>(null);
   const [chosen, setChosen] = useState<string | null>(null);
@@ -137,6 +138,11 @@ export function AppProvider({ children }: { children: (toastText: string | null)
   const [reading, setReading] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
   const picker = useRef<HTMLInputElement>(null);
+  // An unreadable file is told about once; the menu leads back to the results.
+  const go = useCallback<AppState["go"]>((r, replace) => {
+    setFailure(null);
+    goTo(r, replace);
+  }, [goTo]);
 
   useEffect(() => void document.documentElement.classList.toggle("dark", theme === "dark"), [theme]);
 
@@ -195,7 +201,7 @@ export function AppProvider({ children }: { children: (toastText: string | null)
     if (wb) origin.set(wb, { doc, id: person, name: people.find((p) => p.id === person)!.name });
     return wb;
   }, [doc, person, people, guest]);
-  const view = useMemo(() => (file ? convertWorkbook(forPerson(file), units) : null), [file, units]);
+  const view = useMemo(() => (file ? convertWorkbook(comparable(forPerson(file)), units) : null), [file, units]);
   const rows = useMemo(() => (view ? buildRows(view, mode) : []), [view, mode]);
   const groups = useMemo(() => groupRows(rows), [rows]);
   const latest = useMemo(() => rows.reduce<Date | null>((d, r) => (!d || r.latest.date > d ? r.latest.date : d), null), [rows]);
@@ -244,8 +250,9 @@ export function AppProvider({ children }: { children: (toastText: string | null)
       if (c.n && !prefer) return ask({ k: "clash", add: wb, ...c });
       const next = combine(base, wb, prefer ?? "new");
       const more = total(next) - total(base) + (prefer === "new" ? c.n : 0);
-      toast(more ? t.ui.add.added(more) : t.ui.add.nothing);
-      if (more) commit(base, next, false);
+      const changed = !sameWorkbook(base, next);
+      toast(more > 0 ? t.ui.add.added(more) : changed ? t.ui.add.updated : t.ui.add.nothing);
+      if (changed) commit(base, next, false);
       go({ at: "over" });
     },
     [base, file, hasResults, commit, toast, go, t],
@@ -267,7 +274,7 @@ export function AppProvider({ children }: { children: (toastText: string | null)
   );
 
   const value: AppState = {
-    t, lang, ...router, cab, file, view, rows, groups, latest, demo: !!guest?.demo && !open, people, person, setPerson: setChosen,
+    t, lang, ...router, go, cab, file, view, rows, groups, latest, demo: !!guest?.demo && !open, people, person, setPerson: setChosen,
     mode, setMode, target: mode === "biohacker", units, setUnits, dark: theme === "dark", setDark: (d) => setTheme(d ? "dark" : "light"),
     commit, add, openFile, pickFile: () => picker.current?.click(), reading, failure, clearFailure: () => setFailure(null),
     openExample: () => void import("../data/example").then((m) => {

@@ -13,7 +13,12 @@ import type { Verdict } from "./rows";
 const NUMBER = /^([<>≤≥]?\s*[+-]?\d+)[.,](\d+)$/;
 export function showValue(raw: string, lang: Lang): string {
   const m = NUMBER.exec(raw.trim());
-  if (m) return `${m[1]}${lang === "uk" ? "," : "."}${m[2]}`;
+  if (m) {
+    // Results of formulas (1.66667) are shown with three decimals.
+    const decimals = m[2].length > 3 && !/^[<>≤≥]?\s*[+-]?0+$/.test(m[1]) ? Number(`0.${m[2]}`).toFixed(3) : "";
+    const [whole, rest] = decimals.startsWith("0.") ? [m[1], decimals.slice(2).replace(/0+$/, "")] : [m[1], m[2]];
+    return rest ? `${whole}${lang === "uk" ? "," : "."}${rest}` : whole;
+  }
   const word = WORDS.find(([en, uk]) => en === raw.trim().toLowerCase() || uk === raw.trim().toLowerCase());
   return word ? word[lang === "uk" ? 1 : 0] : raw;
 }
@@ -23,9 +28,9 @@ const WORDS: [string, string][] = [
   ["single in prep.", "поодинокі в препараті"], ["single per hpf", "поодинокі в полі зору"], ["none", "немає"], ["absent", "відсутні"],
 ];
 
-/** 0.30000000000000004 → "0.3"; long ones keep four significant digits. */
+/** 0.30000000000000004 → "0.3". Limits are never rounded: "up to 100.3" would contradict 100.27 above 100.25. */
 export function showNumber(n: number, lang: Lang): string {
-  const text = String(Number(Math.abs(n) >= 1000 ? n.toFixed(0) : n.toPrecision(4)));
+  const text = String(Number(n.toPrecision(10)));
   return lang === "uk" ? text.replace(".", ",") : text;
 }
 export const showPercent = (n: number, t: Strings, lang: Lang) => (n < 1 ? t.ui.verdict.less : lang === "uk" ? `${Math.round(n)}\u00a0%` : `${Math.round(n)}%`);
@@ -65,9 +70,11 @@ export function showRange(r: ReferenceRange, t: Strings, lang: Lang): string {
 
 export function showVerdict(v: Verdict, t: Strings, lang: Lang, opts: { target?: boolean; words?: boolean } = {}): string {
   const w = t.ui.verdict;
+  if (v.medical) opts = { words: opts.words };
   const p = v.percent === null ? null : showPercent(v.percent, t, lang);
   if (v.tone === "high") return (opts.target ? w.highTarget : w.high)(p);
   if (v.tone === "low") return (opts.target ? w.lowTarget : w.low)(p);
+  if (v.unsure) return w.unsure;
   if (v.tone === "ok") return opts.words ? w.match : opts.target ? w.okTarget : w.ok;
   return w[v.tone];
 }
@@ -83,7 +90,10 @@ export function showName(m: Marker, lang: Lang): string {
 /** The file's full name when a shorter one is shown as the title. */
 export function fullName(m: Marker, lang: Lang): string {
   const full = lang === "uk" ? m.nameUa : "";
-  return full && full !== showName(m, lang) ? full : "";
+  const name = showName(m, lang);
+  // "ЛПНЩ (Холестерин ЛПНЩ)" under the title "ЛПНЩ": only what is new.
+  if (full.startsWith(`${name} (`) && full.endsWith(")")) return full.slice(name.length + 2, -1);
+  return full === name ? "" : full;
 }
 
 export const showDate = (d: Date, t: Strings) => formatDateLong(d, t.locale).replace(/\s*р\.$/, "").replace(/ /g, "\u00a0");

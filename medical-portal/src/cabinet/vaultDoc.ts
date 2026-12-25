@@ -4,7 +4,9 @@
 // A deleted item leaves a marker without content, so it doesn't come back.
 import type { DataSheet, HealthEvent, InfoSheet, Marker, ParsedWorkbook, Person } from "../types";
 import { byDay, isoDay } from "../lib/dates";
+import { factorBetween, ownUnit, times } from "../lib/comparable";
 import { markerKey } from "../lib/markerKey";
+import { rangeUnit } from "../lib/parseReferenceRange";
 import { parseValue } from "../lib/parseValue";
 import { toMarker } from "../lib/edit";
 
@@ -248,6 +250,30 @@ export function getWorkbook(doc: VaultDoc, id: string): ParsedWorkbook | null {
   return { fileName: "analiznyk.xlsx", data, info: about?.info ?? [], events, person };
 }
 
+const unitOf = (m: Marker) => rangeUnit(m.standard) ?? rangeUnit(m.biohacker);
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/**
+ * Finds each new marker's place among the old ones and brings its results to
+ * the old marker's unit. A marker that can't be converted (cells and percent of
+ * one name) stays on its own: `at` is undefined.
+ */
+function pair(old: Marker[], add: Marker[]): { at: number | undefined; m: Marker }[] {
+  const taken = new Set<number>();
+  return add.map((m) => {
+    const key = markerKey(m.nameEn || m.nameUa);
+    const fits = old.flatMap((o, i) => {
+      const k = taken.has(i) || markerKey(o.nameEn || o.nameUa) !== key ? null : factorBetween(unitOf(m), unitOf(o), m.nameEn);
+      return k === null ? [] : [{ i, k, rank: (sameName(o.nameUa, m.nameUa) ? 0 : 2) + (k === 1 ? 0 : 1) }];
+    });
+    const best = fits.sort((a, b) => a.rank - b.rank || a.i - b.i)[0];
+    if (!best) return { at: undefined, m };
+    taken.add(best.i);
+    // A result that carries its own unit is converted when it's shown.
+    return { at: best.i, m: best.k === 1 ? m : { ...m, measurements: m.measurements.map((x) => (ownUnit(x.raw) ? x : times(x, best.k))) } };
+  });
+}
+
 /**
  * A newly opened file added to what is already there: results of both are
  * kept; for the same test on the same day `prefer` decides.
@@ -255,27 +281,29 @@ export function getWorkbook(doc: VaultDoc, id: string): ParsedWorkbook | null {
 export function combine(old: ParsedWorkbook, add: ParsedWorkbook, prefer: "old" | "new" = "new"): ParsedWorkbook {
   const data = old.data.map((s) => ({ ...s, markers: [...s.markers] }));
   for (const s of add.data) {
-    let target = data.find((x) => x.name.trim().toLowerCase() === s.name.trim().toLowerCase());
+    let target = data.find((x) => sameName(x.name, s.name));
     if (!target) data.push((target = { ...s, markers: [] }));
-    const at = new Map(markerIds("", target).map((k, i) => [k, i]));
-    markerIds("", { ...s, name: target.name }).forEach((k, i) => {
-      const m = s.markers[i];
-      const j = at.get(k);
-      if (j === undefined) {
-        target.markers.push(m);
-        return;
+    const { markers } = target;
+    for (const { at, m } of pair([...markers], s.markers)) {
+      if (at === undefined) {
+        markers.push(m);
+        continue;
       }
-      const o = target.markers[j];
-      const both = prefer === "new" ? [...o.measurements, ...m.measurements] : [...m.measurements, ...o.measurements];
-      const byDay = new Map(both.map((x) => [isoDay(x.date), x]));
-      const keepRange = o.standard.kind !== "none";
-      target.markers[j] = {
-        ...o,
+      const o = markers[at];
+      const [first, last] = prefer === "new" ? [o, m] : [m, o];
+      const results = new Map([...byDay(first.measurements), ...byDay(last.measurements)]);
+      const [std, bio] = [o.standard.kind === "none" ? m : o, o.biohacker.kind === "none" ? m : o];
+      const source = { ...(std.source?.standard && { standard: std.source.standard }), ...(bio.source?.biohacker && { biohacker: bio.source.biohacker }) };
+      const { source: _, ...rest } = o;
+      markers[at] = {
+        ...rest,
         nameUa: o.nameUa || m.nameUa,
-        ...(!keepRange && { standard: m.standard, biohacker: m.biohacker, source: m.source }),
-        measurements: [...byDay.values()].sort((a, b) => +a.date - +b.date),
+        standard: std.standard,
+        biohacker: bio.biohacker,
+        ...(Object.keys(source).length > 0 && { source }),
+        measurements: [...results].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, x]) => x),
       };
-    });
+    }
   }
   const events = new Map([...old.events, ...add.events].map((e) => [eventId("", e), e]));
   return {
@@ -290,26 +318,28 @@ export function combine(old: ParsedWorkbook, add: ParsedWorkbook, prefer: "old" 
     person: { ...add.person, ...old.person },
   };
 }
+/** Whether two workbooks would be saved as the same thing. */
+export const sameWorkbook = (a: ParsedWorkbook, b: ParsedWorkbook) => sameDoc(putWorkbook(emptyDoc(), "p", "", a, 1), putWorkbook(emptyDoc(), "p", "", b, 1));
 
 const sameText = (a: string, b: string) => a.replace(/\s+/g, "").replace(",", ".") === b.replace(/\s+/g, "").replace(",", ".");
 
 /** Results that both have for the same test and day, with different values. */
 export function clashes(old: ParsedWorkbook, add: ParsedWorkbook): { n: number; dates: Date[] } {
-  const have = new Map<string, string>();
-  const each = (wb: ParsedWorkbook, f: (key: string, m: { date: Date; raw: string }) => void) => {
-    for (const s of wb.data) {
-      const ids = markerIds("", { ...s, name: s.name.trim().toLowerCase() });
-      s.markers.forEach((m, i) => m.measurements.forEach((x) => f(`${ids[i]}@${isoDay(x.date)}`, x)));
-    }
-  };
-  each(old, (k, x) => have.set(k, x.raw));
   let n = 0;
   const dates = new Map<number, Date>();
-  each(add, (k, x) => {
-    const mine = have.get(k);
-    if (mine === undefined || sameText(mine, x.raw)) return;
-    n++;
-    dates.set(+x.date, x.date);
-  });
+  for (const s of add.data) {
+    const target = old.data.find((x) => sameName(x.name, s.name));
+    if (!target) continue;
+    for (const { at, m } of pair(target.markers, s.markers)) {
+      if (at === undefined) continue;
+      const mine = byDay(target.markers[at].measurements);
+      for (const [k, x] of byDay(m.measurements)) {
+        const o = mine.get(k);
+        if (!o || sameText(o.raw, x.raw)) continue;
+        n++;
+        dates.set(+x.date, x.date);
+      }
+    }
+  }
   return { n, dates: [...dates.values()].sort((a, b) => +a - +b) };
 }

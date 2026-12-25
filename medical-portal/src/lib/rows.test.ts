@@ -58,7 +58,7 @@ describe("verdicts", () => {
   });
   it("calls a positive antibody found, not too high", () => {
     const a = toMarker({ nameEn: "CMV IgG", nameUa: "", category: "", standard: "<6 IU/mL (negative)", biohacker: "" }, "Blood");
-    expect(judge(parseValue("11.2"), a, "standard")).toEqual({ tone: "found", percent: null, soft: false });
+    expect(judge(parseValue("11.2"), a, "standard")).toEqual({ tone: "found", percent: null, soft: false, quiet: true });
     expect(judge(parseValue("1"), a, "standard").tone).toBe("ok");
   });
   it("gives no number for detection limits and no verdict without a range", () => {
@@ -101,10 +101,10 @@ describe("history", () => {
   ]);
   const rows = buildRows(wb, "standard");
   it("sorts markers by what happened to them", () => {
-    const c = courses(rows, "standard");
+    const c = courses(rows);
     const names = Object.fromEntries(Object.entries(c).map(([k, v]) => [k, v.map((x) => x.row.marker.nameEn)]));
     expect(names).toEqual({ returned: ["Ferritin"], left: ["LDL"], near: ["TSH"], calm: ["HDL"], out: ["ALT"] });
-    expect(courses(rows, "standard", D[2]).returned).toEqual([]);
+    expect(courses(rows, D[2]).returned).toEqual([]);
   });
   it("knows since when a marker is in range", () => {
     expect(okSince(history(rows[0].marker, "standard"))).toEqual(D[1]);

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { parseBytes } from "./parseFile";
+import { needsLook } from "./rows";
 import { calendarFile, monthsBefore, overdue } from "./retest";
 
 const b = readFileSync(fileURLToPath(new URL("../../fixtures/sample_lab_results.xlsx", import.meta.url)));
@@ -17,8 +18,9 @@ describe("overdue", () => {
     expect(names).toContain("Lp(a)"); // last tested 2023
     expect(names).not.toContain("Blood Group ABO");
     expect(names).not.toContain("Total Cholesterol"); // tested 2026-04-22
-    expect(items[0].status).toBe("high");
-    const later = items.slice(items.findIndex((i) => i.status === "normal"));
+    const look = items.map((i) => needsLook(i.verdict));
+    expect(look).toEqual([...look].sort((a, b) => Number(b) - Number(a)));
+    const later = items.slice(items.findIndex((i) => i.verdict.tone === "ok"));
     expect(later.every((i, k) => k === 0 || +later[k - 1].last <= +i.last)).toBe(true);
   });
   it("counts calendar months, also from the 31st", () => {

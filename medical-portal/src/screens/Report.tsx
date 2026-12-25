@@ -1,23 +1,25 @@
 // One A4 page for the doctor. Prints without the rest of the site (styles.css, @media print).
 import { useMemo, useState } from "react";
 import { useApp } from "../app/store";
-import { courses } from "../lib/history";
-import { bySeverity, count, groupRows, isOff, needsLook, type Row } from "../lib/rows";
+import { courses, okSince } from "../lib/history";
+import { needsPerson } from "../lib/person";
+import { bySeverity, count, groupRows, isOff, type Row } from "../lib/rows";
 import { showDate, showName, showRange, showSheet, showValue, showVerdict } from "../lib/show";
 import { Check, groupTitle, Head, hasLimits, RowBar, unitText } from "../ui/parts";
 import { Sign, signOf } from "../ui/marks";
 
 export function Report() {
-  const { t, lang, rows, groups, latest, mode, target, view, file, setMode } = useApp();
+  const { t, lang, rows, groups, latest, demo, target, view, file, setMode } = useApp();
   const r = t.ui.rep;
   const [show, setShow] = useState({ off: true, returned: true, ok: true, questions: true, full: false });
-  const moved = useMemo(() => courses(rows, mode), [rows, mode]);
+  const moved = useMemo(() => courses(rows), [rows]);
   if (!latest || !view) return <Head title={r.title}><p>{t.ui.arch.emptyText}</p></Head>;
   const off = rows.filter((x) => isOff(x.verdict)).sort(bySeverity);
-  const odd = rows.filter((x) => needsLook(x.verdict) && !isOff(x.verdict));
-  const judged = rows.filter((x) => isOff(x.verdict) || x.verdict.tone === "ok").length;
+  const odd = rows.filter((x) => x.verdict.tone === "found" || x.verdict.tone === "odd");
+  const none = rows.filter((x) => x.verdict.tone === "none");
+  const judged = rows.length - none.length;
   const back = moved.returned;
-  const first = back.length ? back.flatMap((m) => m.points.slice(0, 1)).reduce((d, p) => (p.m.date < d ? p.m.date : d), latest) : null;
+  const says = (x: Row) => `${showName(x.marker, lang)} ${showValue(x.latest.raw, lang)}${+x.latest.date !== +latest ? ` (${showDate(x.latest.date, t)})` : ""}`;
   const sex = file?.person?.sex;
   const dev = (x: Row) => (x.verdict.tone === "high" || x.verdict.tone === "low" ? showVerdict(x.verdict, t, lang, { target: target && x.source === "biohacker" }) : "");
   const opts = [["off", r.oOff], ["returned", r.oReturned], ["ok", r.oOk], ["questions", r.oQuestions], ["full", r.oFull]] as const;
@@ -28,6 +30,7 @@ export function Report() {
         <article className="a4" aria-label={r.heading(showDate(latest, t))}>
           <h2>{r.heading(showDate(latest, t))}</h2>
           <p className="a4-p"><span>{r.name}: <i /></span><span>{r.born}: <i /></span><span>{r.sex}: {sex ? r[sex] : <i />}</span></p>
+          {file && needsPerson(file) && <p className="a4-w">{r.noSex}</p>}
           {show.off && (
             <section>
               <h3>{r.off(off.length)}</h3>
@@ -46,15 +49,16 @@ export function Report() {
                   </tbody>
                 </table>
               ) : <p>{r.noOff}</p>}
-              {odd.length > 0 && <p><b>{r.odd}:</b> {odd.map((x) => `${showName(x.marker, lang)}: ${showValue(x.latest.raw, lang)}`).join("; ")}</p>}
+              {odd.length > 0 && <p><b>{r.odd}:</b> {odd.map(says).join("; ")}</p>}
             </section>
           )}
-          {show.returned && back.length > 0 && first && (
-            <section><h3>{r.returned(showDate(first, t), back.length)}</h3><p>{back.map(({ row, points }) => `${showName(row.marker, lang)} ${showValue(points[0].m.raw, lang)} → ${showValue(points.at(-1)!.m.raw, lang)}`).join("; ")}</p></section>
+          {show.returned && back.length > 0 && (
+            <section><h3>{r.returned(back.length)}</h3><p>{back.map(({ row, points }) => `${showName(row.marker, lang)} ${showValue(points.filter((p) => isOff(p.verdict)).at(-1)!.m.raw, lang)} → ${showValue(points.at(-1)!.m.raw, lang)} (${r.since(showDate(okSince(points)!, t))})`).join("; ")}</p></section>
           )}
           {show.ok && (
             <section><h3>{r.ok(count(rows, "ok"), judged)}</h3>
-              <ul className="a4-g">{groups.filter((g) => count(g.rows, "ok")).map((g) => <li key={g.id}><b>{groupTitle(g, t, lang)}</b>: {g.rows.filter((x) => x.verdict.tone === "ok").map((x) => `${showName(x.marker, lang)} ${showValue(x.latest.raw, lang)}`).join(", ")}</li>)}</ul>
+              <ul className="a4-g">{groups.filter((g) => count(g.rows, "ok")).map((g) => <li key={g.id}><b>{groupTitle(g, t, lang)}</b>: {g.rows.filter((x) => x.verdict.tone === "ok").map(says).join(", ")}</li>)}</ul>
+              {none.length > 0 && <p className="a4-w"><b>{t.ui.verdict.none}</b>: {none.map(says).join(", ")}</p>}
             </section>
           )}
           {view.events.length > 0 && <section><h3>{r.events}</h3><p>{view.events.map((e) => `${showDate(e.date, t)}: ${e.text}`).join("; ")}</p></section>}
@@ -72,7 +76,7 @@ export function Report() {
               </table>
             </section>
           )}
-          <p className="a4-n">{r.foot(target ? r.target : r.medical)}</p>
+          <p className="a4-n">{demo && <b>{t.ui.example.banner} </b>}{r.foot(target ? r.target : r.medical)}</p>
         </article>
         <aside className="card">
           <h2>{r.what}</h2>

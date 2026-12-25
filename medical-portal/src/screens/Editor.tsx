@@ -1,11 +1,11 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { useApp } from "../app/store";
+import { commaOf, typed as read } from "../lib/comparable";
 import { addMarker, resultOn, setResults, toMarker, type NewMarker } from "../lib/edit";
 import { isoDay } from "../lib/dates";
 import { parseDateText } from "../lib/format";
 import { rangeUnit } from "../lib/parseReferenceRange";
 import { forPerson } from "../lib/person";
-import { parseValue } from "../lib/parseValue";
 import { judge } from "../lib/rows";
 import { matchesQuery } from "../lib/search";
 import { fullName, showDate, showName, showRange, showSheet, showUnit, showValue } from "../lib/show";
@@ -40,6 +40,7 @@ export function ResultsEditor({ workbook: given, sheet: initialSheet, date: init
   const current = draft.data.find((s) => s.name === sheet) ?? draft.data[0];
   // Same order as `draft`, with the ranges that hold for this person.
   const judged = useMemo(() => forPerson(draft), [draft]).data.find((s) => s.name === current.name)!;
+  const comma = useMemo(() => commaOf(draft), [draft]);
   const parsed = parseDateText(day);
   const today = isoDay(new Date());
   const date = parsed && day <= today && parsed.getFullYear() >= 1900 ? parsed : null;
@@ -100,18 +101,18 @@ export function ResultsEditor({ workbook: given, sheet: initialSheet, date: init
           if (!matchesQuery(m, query)) return null;
           const k = key(sheet, i);
           const text = typed[k] ?? resultOn(m, date);
-          const value = parseValue(text);
-          const mine = judged.markers[i];
+          const { value, marker: mine } = read(text, judged.markers[i], comma);
+          const { kind } = mine.standard;
           const latest = m.measurements.filter((x) => !date || x.date < date).at(-1);
           return (
             <li key={k}>
               <label htmlFor={`r-${i}`}>
                 <b>{showName(m, lang)}</b>{fullName(m, lang) && <small className="vh">{fullName(m, lang)}</small>}
-                <small>{mine.standard.kind !== "none" && `${t.ui.verdict.range} ${showRange(mine.standard, t, lang)} ${showUnit(rangeUnit(m.standard), lang)}`}</small>
+                <small>{kind !== "none" && kind !== "constant" && `${t.ui.verdict.range} ${showRange(mine.standard, t, lang)} ${showUnit(rangeUnit(mine.standard), lang)}`}</small>
                 {latest && <small>{t.editor.previous(showValue(latest.raw, lang), showDate(latest.date, t))}</small>}
               </label>
               <input id={`r-${i}`} className="in" value={text} maxLength={60} autoComplete="off" onChange={(e) => setTyped((x) => ({ ...x, [k]: e.target.value }))} />
-              <span className="edt-v">{value.kind !== "empty" && <VerdictLine v={judge(value, mine, "standard")} words={mine.standard.kind === "qualitative"} size={13} />}</span>
+              <span className="edt-v">{value.kind !== "empty" && <VerdictLine v={judge(value, mine, "standard")} source="standard" words={kind === "qualitative"} size={13} />}</span>
             </li>
           );
         })}

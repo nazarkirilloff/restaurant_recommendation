@@ -33,7 +33,7 @@ export function HistoryChart({ name, points, range, unit, target, events = [], h
   }, [fixed]);
   const width = fixed ?? measured;
   const l = layout(points, range, events.map((e) => e.date), { width: width || 320, height });
-  if (l.dots.length === 0) return <p className="mu pad">{t.ui.detail.words}</p>;
+  if (l.dots.length === 0) return <p className="mu pad">{points.length ? t.ui.detail.words : t.ui.dyn.noPeriod}</p>;
   const short = new Intl.DateTimeFormat(t.locale, { day: "numeric", month: "short" });
   const label = `${name}, ${target ? t.ui.verdict.target : t.ui.verdict.range} ${showRange(range, t, lang)}. ${l.dots.map((d) => `${showDate(d.point.m.date, t)}: ${showValue(d.point.m.raw, lang)}`).join("; ")}`;
   const firstY = l.dots[0].y;
@@ -47,11 +47,11 @@ export function HistoryChart({ name, points, range, unit, target, events = [], h
             <rect x="0" y={l.top} width={width} height={l.bottom - l.top} className="ch-g" />
             {l.band && l.band[1] > l.band[0] && <rect x="0" y={l.band[0]} width={width} height={l.band[1] - l.band[0]} className="ch-b" />}
             {[l.high, l.low].map((y, i) => y !== null && <path key={i} d={`M0 ${y.toFixed(1)}H${width}`} className="ch-l" />)}
-            {l.events.map((e) => (
+            {l.events.map((e, n) => (
               <g key={e.i} className="ch-e">
                 <path d={`M${e.x} ${l.top}V${l.bottom}`} />
                 <circle cx={e.x} cy={l.top + 10} r="9" />
-                <text x={e.x} y={l.top + 14} textAnchor="middle">{e.i + 1}</text>
+                <text x={e.x} y={l.top + 14} textAnchor="middle">{n + 1}</text>
               </g>
             ))}
             {l.band && <text x="10" y={tag} className="ch-t ch-n">{target ? t.ui.verdict.target : t.ui.verdict.range} {showRange(range, t, lang)} {showUnit(unit, lang)}</text>}
@@ -65,7 +65,7 @@ export function HistoryChart({ name, points, range, unit, target, events = [], h
                 <g key={i}>
                   <circle cx={d.x} cy={d.y} r={size / 2 + 3} className="ch-h" />
                   <SignAt kind={signOf(d.point.verdict)} x={d.x} y={d.y} size={size} />
-                  {d.text !== null && <text x={tx} y={d.text} textAnchor={d.anchor} className={last ? "ch-v ch-v1" : "ch-v"}>{showValue(d.point.m.raw, lang)}</text>}
+                  {d.text !== null && <text x={tx} y={d.text} textAnchor={d.anchor} className={`ch-v ch-n${last ? " ch-v1" : ""}${l.band && d.text > l.band[0] && d.text - 6 < l.band[1] ? "" : " ch-n0"}`}>{showValue(d.point.m.raw, lang)}</text>}
                   {d.dated && (
                     <>
                       <text x={tx} y={height - 24} textAnchor={d.anchor} className="ch-t">{day}</text>
@@ -80,7 +80,7 @@ export function HistoryChart({ name, points, range, unit, target, events = [], h
       </div>
       {l.events.length > 0 && (
         <ol className="ch-k">
-          {l.events.map((e) => <li key={e.i}><b>{e.i + 1}</b> {showDate(events[e.i].date, t)}: {events[e.i].text}</li>)}
+          {l.events.map((e, n) => <li key={e.i}><b>{n + 1}</b> {showDate(events[e.i].date, t)}: {events[e.i].text}</li>)}
         </ol>
       )}
     </div>

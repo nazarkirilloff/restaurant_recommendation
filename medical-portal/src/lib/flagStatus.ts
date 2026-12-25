@@ -73,21 +73,12 @@ function norm(text: string): string {
     .trim();
 }
 
-const NEGATIVE_WORDS = [
-  "negative",
-  "not detected",
-  "absent",
-  "none",
-  "neg",
-  "nil",
-  "not found",
-  "no",
-  "не виявлено",
-  "негативний",
-  "відсутні",
-];
+const NEGATIVE = /^(?:negative|not detected|absent|none|neg|nil|not found|no|non reactive|не виявлен(?:о|ий|а|і)|негативн(?:ий|а|е|і|о)|відсутн(?:ій|я|є|і|ьо)|немає)$/;
+const POSITIVE = /^(?:positive|pos|detected|found|present|reactive|weakly positive|[+]+|виявлен(?:о|ий|а|і)|(?:слабо ?)?позитивн(?:ий|а|е|і|о)|присутн(?:ій|я|є|і))$/;
+const NORMAL_WORDS = ["normal", "norm", "within range", "within normal limits", "норма", "в нормі", "у нормі"];
 
-const NORMAL_WORDS = ["normal", "norm", "within range", "within normal limits", "норма"];
+export const isPositive = (text: string) => POSITIVE.test(norm(text));
+export const isNormal = (text: string) => NORMAL_WORDS.includes(norm(text));
 
 // Colors labs commonly report that fall inside "light yellow to yellow".
 // Keys are normalized (lowercase, punctuation → space).
@@ -110,10 +101,7 @@ const SAME_AS: Record<string, string> = {
   каламутна: "cloudy",
 };
 
-function isNegative(text: string): boolean {
-  const t = norm(text);
-  return NEGATIVE_WORDS.includes(t);
-}
+export const isNegative = (text: string) => NEGATIVE.test(norm(text));
 
 /** Does a qualitative result agree with the expected qualitative reference? */
 export function matchesExpected(valueText: string, expectedText: string): boolean {
@@ -163,7 +151,7 @@ export function flagStatus(value: CellValue, range: ReferenceRange): Status {
   if (!n) return "unknown";
 
   if (value.kind === "qualitative") {
-    if (NORMAL_WORDS.includes(norm(value.text))) return "normal";
+    if (isNormal(value.text)) return "normal";
     return "unknown";
   }
 

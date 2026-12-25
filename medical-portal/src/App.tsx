@@ -21,6 +21,7 @@ const Dynamics = lazy(() => load.dyn().then((m) => ({ default: m.Dynamics })));
 const Report = lazy(() => load.rep().then((m) => ({ default: m.Report })));
 const Cabinet = lazy(() => load.cab().then((m) => ({ default: m.Cabinet })));
 const Create = lazy(() => load.account().then((m) => ({ default: m.Create })));
+const SignIn = lazy(() => load.account().then((m) => ({ default: m.SignIn })));
 const RecoveryKey = lazy(() => load.account().then((m) => ({ default: m.RecoveryKey })));
 const Recover = lazy(() => load.account().then((m) => ({ default: m.Recover })));
 export const warmUp = () => Object.values(load).forEach((f) => void f().catch(() => {}));
@@ -63,6 +64,7 @@ function Screen() {
   }
   switch (route.at) {
     case "cab": return <Cabinet route={route} />;
+    case "signin": return <SignIn />;
     case "create": return <Create />;
     case "recover": return <Recover />;
   }

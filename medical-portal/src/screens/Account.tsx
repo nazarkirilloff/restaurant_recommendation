@@ -104,7 +104,7 @@ export function Create() {
         <button type="submit" className="bt b3" disabled={busy}>{busy ? a.busyKey : a.create}</button>
         <p className="mu">{a.how} <button type="button" className="ln" onClick={() => ask({ k: "privacy" })}>{t.ui.privacy.link}</button></p>
       </form>
-      <div className="acc-l"><button type="button" className="ln" onClick={() => go({ at: "cab" })}>{a.have}</button><p className="mu">{a.lookNote}</p></div>
+      <div className="acc-l"><button type="button" className="ln" onClick={() => go({ at: "signin" })}>{a.have}</button><p className="mu">{a.lookNote}</p></div>
     </div>
   );
 }

@@ -6,7 +6,7 @@ import { isoDay } from "../lib/dates";
 import { parseDateText } from "../lib/format";
 import { comparePair } from "../lib/history";
 import { calendarFile, overdue } from "../lib/retest";
-import { isOutOfRange } from "../lib/ranges";
+import { needsLook } from "../lib/rows";
 import { showDate, showName, showUnit, showValue, unitOf } from "../lib/show";
 import type { Person } from "../types";
 import { Icon } from "../ui/marks";
@@ -133,7 +133,7 @@ function EventsDialog() {
         <ul className="rowz">
           {file.events.map((e, i) => (
             <li key={i}><span className="mu">{showDate(e.date, t)}</span><span className="grow">{e.text}</span>
-              <button type="button" className="ib-b" aria-label={t.events.remove(e.text)} onClick={() => set(file.events.filter((_, j) => j !== i))}><Icon name="bin" size={18} /></button></li>
+              <button type="button" className="ib-b" aria-label={t.events.remove(e.text)} onClick={(e) => { e.currentTarget.closest("dialog")?.querySelector("input")?.focus(); set(file.events.filter((_, j) => j !== i)); }}><Icon name="bin" size={18} /></button></li>
           ))}
         </ul>
       )}
@@ -162,7 +162,7 @@ function RetestDialog() {
       {items.length === 0 ? <p className="mu">{t.retest.none}</p> : (
         <>
           <ul className="rowz scroll" tabIndex={0} aria-label={t.retest.title}>
-            {items.map((i, k) => <li key={k}><span className="grow">{showName(i.marker, lang)}{(isOutOfRange(i.status) || i.status === "mismatch") && <small className="er">{t.retest.attention}</small>}</span><span className="mu">{t.retest.since(showDate(i.last, t))}</span></li>)}
+            {items.map((i, k) => <li key={k}><span className="grow">{showName(i.marker, lang)}{needsLook(i.verdict) && <VerdictLine v={i.verdict} size={11} />}</span><span className="mu">{t.retest.since(showDate(i.last, t))}</span></li>)}
           </ul>
           <div className="flds">
             <label className="fd">{t.retest.remind}<input className="in" type="date" min={plus(1)} max="2100-12-31" value={day} onChange={(e) => setDay(e.target.value)} /></label>
@@ -191,7 +191,7 @@ function CompareDialog({ a, b }: { a: string; b: string }) {
             {list.map((p, i) => (
               <tr key={i}>
                 <th scope="row">{showName(p.marker, lang)}<small>{showUnit(unitOf(p.marker, p.range), lang)}</small></th>
-                {[p.a, p.b].map((x, j) => <td key={j}><b>{showValue(x.m.raw, lang)}</b><VerdictLine v={x.verdict} size={11} words={p.range.kind === "qualitative"} /></td>)}
+                {[p.a, p.b].map((x, j) => <td key={j}><b>{showValue(x.m.raw, lang)}</b><VerdictLine v={x.verdict} source={p.source} size={11} words={p.range.kind === "qualitative"} /></td>)}
               </tr>
             ))}
           </tbody>
