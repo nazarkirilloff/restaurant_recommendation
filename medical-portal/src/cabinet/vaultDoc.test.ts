@@ -234,5 +234,7 @@ describe("numbers that can be read in two ways", () => {
     const notes = (...lines: string[]): ParsedWorkbook => ({ ...book(), info: [{ name: "Notes", lines }] });
     expect(combine(notes("a", "b"), notes("a", "b", "c")).info).toEqual([{ name: "Notes", lines: ["a", "b", "c"] }]);
     expect(combine(notes("a", "b"), notes("x", "y")).info).toHaveLength(2);
+    expect(combine(notes("a", "b", "2023: iron"), notes("a", "b", "2024: allergy")).info).toEqual([{ name: "Notes", lines: ["a", "b", "2024: allergy", "2023: iron"] }]);
+    expect(combine(notes("a", "b", "c"), notes("a", "b")).info[0].lines).toEqual(["a", "b", "c"]);
   });
 });

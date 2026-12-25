@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useApp } from "../app/store";
+import { identified } from "../cabinet/vaultDoc";
 import { isoDay } from "../lib/dates";
 import { commaOf, ownUnit, typed } from "../lib/comparable";
 import { emptyWorkbook, resultOn, toMarker } from "../lib/edit";
@@ -55,7 +56,7 @@ export function PdfImport({ file, onClose }: { file: File; onClose: () => void }
   const save = (e: FormEvent) => {
     e.preventDefault();
     if (!canSave) return;
-    commit(workbook, applyImport(workbook, rows!, date));
+    commit(workbook, identified(applyImport(workbook, rows!, date)));
     toast(t.ui.add.added(used.length));
     onClose();
     go({ at: "over" });

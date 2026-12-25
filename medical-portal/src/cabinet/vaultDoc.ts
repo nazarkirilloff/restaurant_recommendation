@@ -470,16 +470,16 @@ export function combine(before: ParsedWorkbook, added: ParsedWorkbook, prefer: "
     person: { ...add.person, ...old.person },
   };
 }
-/** The other sheets of both files; a newer version of a sheet takes the place of the older one. */
+/** The other sheets of both files; a newer version of a sheet takes the place of the older one, and lines only the older one had follow. */
 function joinInfo(old: InfoSheet[], add: InfoSheet[]): InfoSheet[] {
   const out = [...old];
   const name = (s: InfoSheet) => s.name.replace(/ \(\d+\)$/, "").toLowerCase();
   for (const x of add) {
-    if (out.some((y) => name(y) === name(x) && y.lines.join("\n") === x.lines.join("\n"))) continue;
+    if (out.some((y) => name(y) === name(x) && x.lines.every((l) => y.lines.includes(l)))) continue;
     const lines = new Set(x.lines);
     const at = out.findIndex((y) => name(y) === name(x) && y.lines.filter((l) => lines.has(l)).length * 2 >= Math.min(y.lines.length, x.lines.length));
     if (at < 0) out.push(x);
-    else out[at] = { ...x, name: out[at].name };
+    else out[at] = { name: out[at].name, lines: [...x.lines, ...out[at].lines.filter((l) => !lines.has(l))] };
   }
   return out;
 }
