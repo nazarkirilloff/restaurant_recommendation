@@ -1,51 +1,73 @@
 # Analiznyk (Аналізник)
 
-> The name is set in one place, `src/brand.json` (page title, header, reports,
-> calendar files and the installed app all read it).
+> The name is set in one place, `src/brand.json` (page title, reports, the installed app).
 
-A one-page dashboard for blood, urine and stool test results. Upload a spreadsheet and see
-what is in range, what is off, and how each marker trends over time — against standard
-medical ranges or tighter "biohacker" (Attia / Outlive) targets.
-
-**Privacy:** the file is read inside your browser. Nothing is uploaded or sent anywhere,
-and the built page makes no network requests. By default nothing is stored either —
-reloading clears it.
-
-The opt-in "Remember my last file on this device (encrypted)" keeps a copy in this
-browser's IndexedDB, **encrypted with your passphrase** (AES-GCM-256, key from
-PBKDF2-SHA256 with 600,000 iterations; file name and date are inside the encryption).
-This matters because on `file://` — and on shared hosts such as `*.github.io` — other
-pages share the same storage and could otherwise read it; now they only see ciphertext,
-and a modified copy fails to open. The passphrase is never stored and can't be
-recovered: "Forget it", or turning the option off, deletes the copy. A plaintext copy
-left by an earlier version is deleted on startup.
+A portal for blood, urine and stool test results. Open a spreadsheet or a PDF from the lab
+and see what is out of range, by how much and how it changes over the years. With a
+**cabinet** the history opens from any device, encrypted so that the server can't read it.
 
 > Educational visualization only — not medical advice.
 
+## Privacy
+
+**Without a cabinet** the file is read in the browser and stays on the screen. Nothing is
+uploaded and nothing about the results is stored; closing the page clears them.
+
+**With a cabinet** (login and password, no e-mail or phone) everything is encrypted on the
+person's device before it is sent:
+
+- The vault (results, events, names of profiles) is compressed, padded to 4 KB steps and
+  encrypted with AES-256-GCM under a random key made on the device. The ciphertext is bound
+  to its account and revision, so the server can't swap in another or an altered one.
+- That key is stored twice: wrapped by a key from the password (Argon2id, 64 MiB, in a
+  worker) and by a 160-bit **recovery key** shown once. Lose both and the results are gone;
+  nobody can reset them.
+- The login is hashed on the device too. The server stores that hash, a keyed hash of the
+  password proof, the wrapped keys, the vault, sessions (hashed cookie, encrypted device
+  name, times), and counters of attempts under keyed hashes of accounts and network
+  addresses, which expire. It keeps no logs.
+- Changes from several devices are merged item by item, also after working offline. Different
+  results of one test and day are all kept, wherever they were entered.
+- On a device where the person chose to stay signed in, an encrypted copy is kept under a
+  key the browser won't export. Signing out deletes it.
+  If a session ends while changes are still unsent, they stay as ciphertext without a key
+  until the same person signs in again.
+- Every request names the account the page belongs to (`X-Cabinet`), so two people in two
+  tabs of one browser can't write into each other's cabinet. The header also keeps other
+  sites from calling the API with the person's cookie.
+- Password guessing is limited per cabinet and per network address.
+
+What this can't do: whoever controls the site could serve different code, as with any
+encryption in a web page. The code is open so it can be checked. The server still learns
+that a cabinet exists, its size, the number of devices, and when they connect. A dishonest
+server could show a *new* device an older version of the vault (devices already signed in
+don't go back to it: they send their newer data again). A large distributed flood of guesses can keep new devices from signing in for a
+while; devices already signed in are not affected.
+
+The whole design is described in `src/cabinet/crypto.ts` and `server/api.ts`.
+
 ### Enforced, not just promised
 
-- The built page carries a strict **Content-Security-Policy**: no network connections of
-  any kind (`connect-src 'none'`), no external scripts, images, fonts, frames or forms,
-  scripts allowed only by hash, and **Trusted Types**, so even injected code can't send
-  your data anywhere or inject HTML.
+- A strict **Content-Security-Policy**: only the site's own files, connections only to its
+  own server, inline code only by hash, **Trusted Types**; no outside addresses at all.
+- Exactly one module can call the server (`src/cabinet/api.ts`). `npm run build` fails if
+  network code appears anywhere else, if the file readers leave their workers, or if the
+  first screen outgrows its size budget (`scripts/check-dist.mjs`).
 - Files are parsed in a **Web Worker** with a 30-second timeout and size limits (50 sheets,
-  5,000 rows, 300 columns), so a malicious or huge file can't freeze the page.
-- `npm run build` fails if the page loses its CSP or contains any network API
-  (`scripts/check-dist.mjs`), and CI runs browser security tests against the built page
-  (`e2e/security.e2e.mjs`): hostile files, exfiltration attempts, and the encrypted
-  on-device copy.
+  5,000 rows, 300 columns).
+- Marker names never appear in the address bar or the browser history.
+- CI runs the real built site with its real server in a browser (`e2e/`): hostile files,
+  exfiltration attempts, framing, two devices, a lost password, offline work, erasing.
 
 ### Supply chain
 
-- CI installs with `npm ci --ignore-scripts` (no dependency runs code at install time),
-  fails on any high or critical `npm audit` finding, and verifies every registry package's
-  signature (`npm audit signatures`).
-- Few dependencies: React, lucide icons, the vendored SheetJS and pdf.js (its network code
-  is removed at build time). Charts are hand-written
-  SVG (`src/components/TrendChart.tsx`, `Sparkline.tsx`, geometry in `src/lib/chartGeometry.ts`).
+- CI installs with `npm ci --ignore-scripts`, fails on any high or critical `npm audit`
+  finding, and verifies every registry package's signature.
+- Four runtime dependencies: Preact, `@noble/hashes` (Argon2id), the vendored SheetJS and
+  pdf.js (its network code is removed at build time). Charts are hand-written SVG; fonts
+  and icons are the site's own files.
 - GitHub Actions are pinned to commit SHAs; the job token is read-only and not persisted.
-- Dependabot opens weekly PRs for npm packages and Actions; each runs the full CI,
-  including the browser security tests.
+- Dependabot opens weekly PRs for npm packages and Actions; each runs the full CI.
 
 ### Keeping real data out of this (public) repository
 
@@ -55,79 +77,69 @@ left by an earlier version is deleted on startup.
   if a data file there isn't marked "synthetic".
 - Keep your real results outside the repository folder.
 
-## Features
+## What it does
 
-- Tabs per sheet (Blood / Urine / Stool), categories in file order, status pill per marker
-- **Standard ⇄ Biohacker** ranges; markers without a biohacker target are judged by the
-  standard range and labelled so
-- **SI ⇄ US units** (mmol/L ↔ mg/dL etc.) for 22 common markers; statuses never change
-- Trend arrows colored by direction relative to the range; charts with the active range
-  band, the other range as dashed lines, hollow dots for detection-limit values (`<9.0`)
-- **Search** by English or Ukrainian name (`/` to focus, Esc to clear)
-- **Enter and correct results** in the portal (or start without a spreadsheet) and
-  **download everything as Excel**. The download has the portal's layout: data, ranges and
-  info sheets are kept; the original file's colours, formulas and comment columns are not
-- **Read lab PDFs** on the device: rows are recognised without relying on one laboratory's
-  layout, matched to your markers by exact names (Ukrainian, English, abbreviations), units
-  converted when the factor is known, and every line is shown for checking before it is
-  added. Scans (pictures) and password-protected files are not supported
-- **Events** (a medicine, an illness, a diet) drawn on every chart and kept in an "Events" sheet
-- **Compare two dates**, and **what to retest**: markers not tested for a period you choose,
-  with a calendar reminder that names no markers unless you ask it to
-- **Ranges by sex and age**: a range written "(men)" isn't applied to a woman. A cell may list
-  several: `135–175 g/L (men); 120–155 g/L (women 18–50)`. The portal has no ranges of its
-  own; if the file has none for the person, there is no verdict
-- **Several people**: one encrypted on-device copy each, with its own passphrase
-- **Doctor report**: what needs attention, what came back into range, previous values
-  and changes — print or save as PDF (A4)
-- **Installable, opens offline** when hosted: after the second visit the page works without a
-  connection. The offline worker (`sw.js`) has no network code either
-- **English / Українська** interface, including explanations; dark mode; keyboard
-  accessible
+- **Overview**: what is out of range, grouped by body system, and what changed
+- **Markers**: every result with its place on a gradient bar around the range; search in
+  English or Ukrainian; a page per marker with its chart, meaning and all results
+- **Trends**: what came back into range, what left it, events (a medicine, a diet) on charts
+- **Doctor's report**: one A4 page, readable in black and white
+- **Cabinet**: all analyses, comparing two dates, what to retest (calendar reminder), family
+  profiles, devices, an Excel copy of everything
+- **Medical range ⇄ biohacker targets** from the file; ranges by sex and age
+  (`135–175 g/L (men); 120–155 g/L (women 18–50)`); **SI ⇄ US units** for 22 markers.
+- **Reference ranges** where the file has none, marked as such, with links to the
+  publications. The laboratory's own range always comes first. They are used only for adults
+  of a known age (and sex, where it matters), in a known unit and for the same test; where
+  laboratories' methods differ too much they are only shown (`src/lib/norms.ts`). A doctor
+  hasn't reviewed them yet
+- **Nothing left out in silence**: cells and date columns that can't be read (say, "5.6"
+  that a spreadsheet turned into 5 June) are listed on the screen after opening a file.
+- **No guessing**: results and ranges are brought to one unit first. Where units don't
+  convert, `<1,000` can be read in two ways, or the range depends on an unknown sex or age,
+  the portal says so and gives no verdict. A positive test for something that should be
+  absent is "found", never "in range"
+- **Lab PDFs**: rows are recognised without relying on one laboratory's layout, and every
+  line is shown for checking before it is added. Scans and protected files are not supported
+- English / Українська, light and dark, phone to desktop, keyboard and screen reader;
+  installable and usable offline
 
-## Use it
+## Run it
 
 ```bash
 npm install
-npm run build        # → dist/index.html (one self-contained file, ~2.5 MB, mostly the PDF reader) + dist/_headers, sw.js, manifest.webmanifest
+npm run build
+npm run server       # http://127.0.0.1:8787 — site and cabinet server; data only in memory
+DB=cabinet.sqlite npm run server    # …or kept in a file
 ```
 
-Open `dist/index.html` in any browser (double-click works, no server needed) and drop in
-your `.xlsx`, `.numbers` or `.csv`. Every CI run also attaches the built file as the
-`lab-results-portal` artifact.
+For development: `npm run server` and `npm run dev` side by side (Vite on
+`http://127.0.0.1:5173` passes `/api` on). Neither is reachable from your network.
+The page needs a server: opening `dist/index.html` from disk doesn't work.
 
-For development: `npm run dev` (serves on `http://127.0.0.1:5173` only — never on your
-network).
+## Hosting
 
-## Hosting (optional)
+One Cloudflare Worker serves the static files and `/api/*`; cabinets are in a D1 database
+kept in the EU. The first deployment:
 
-Opening `dist/index.html` from disk needs nothing else. If you put it on a web server:
+```bash
+npx wrangler login
+npx wrangler d1 create analiznyk --jurisdiction eu   # put the printed id into wrangler.jsonc
+npx wrangler d1 migrations apply analiznyk --remote
+openssl rand -hex 32 | npx wrangler secret put CABINET_SECRET
+npm run deploy
+node scripts/check-headers.mjs https://<address>/
+```
 
-- **Use a dedicated origin** — your own (sub)domain such as `labs.example.org`, not a path on
-  a shared host like `username.github.io/repo`. Pages on one origin share storage, so other
-  projects on a shared origin could read or delete the (encrypted) remembered file.
-- **Send the security headers** the build writes to `dist/_headers` (regenerated on every
-  build, because the CSP pins script hashes):
-  - **Netlify / Cloudflare Pages:** deploy `dist/` as is; both read `_headers`.
-  - **nginx:** one `add_header <Name> "<value>" always;` line per header from `_headers`.
-  - **Apache:** one `Header always set <Name> "<value>"` line per header.
-  - **GitHub Pages** can't set headers. The page still enforces its CSP (meta tag), never
-    sends a referrer, and hides itself if another site embeds it (frame guard). But HSTS,
-    `X-Content-Type-Options` and the other headers are missing, and `*.github.io` is a
-    shared origin. Prefer another host.
-- **Upload `sw.js` and `manifest.webmanifest` too** if you want it installable and offline;
-  without them the page works the same online.
-- **Serve over HTTPS only.**
-- **Check the deployment:** `node scripts/check-headers.mjs https://labs.example.org/`
-  exits non-zero and lists anything missing.
+- **Never change or lose `CABINET_SECRET`**: password proofs and wrapped keys depend on it,
+  so every password would stop working (recovery keys still open the data).
+- Use a dedicated address: pages on one origin share storage.
+- Erased cabinets may stay in the host's automatic database backups for up to 30 days, encrypted.
+- Requests are handled in the data centre nearest to the visitor; only storage is in the EU.
+- Before inviting other people: a privacy policy, and advice on health-data law (GDPR).
 
-The headers add, beyond the page's own CSP: `frame-ancestors 'none'` and `X-Frame-Options`
-(no clickjacking), HSTS, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`,
-`Cross-Origin-Opener-Policy` / `-Resource-Policy: same-origin`, and a `Permissions-Policy`
-that turns off camera, microphone, location, payment and device APIs. The browser tests
-serve the built page over HTTP with these headers and check that it works, that
-`check-headers` accepts it, and that embedding it on another origin fails, with and
-without headers.
+Any other host works if it sends the headers in `dist/_headers`, answers `/api/*` with
+`server/api.ts` (see `server/node.ts` for SQLite), calls its `tidy()` once a day and uses HTTPS.
 
 ## File format
 
@@ -146,7 +158,7 @@ date column holds the results from that day:
   `Light yellow to yellow`, `Constant per individual`, `N/A`. Text in parentheses is kept
   as a note.
 - **Values:** numbers, detection limits (`<9.0`, `>500`), or text (`trace`, `negative`, `A`).
-- Sheets without this layout (e.g. `README`) are shown under "About this dataset".
+- Sheets without this layout (e.g. `README`) are kept and exported, but not shown.
 - Apple Numbers files are read directly (multi-table sheets: the first table is used).
 - CSV: comma or semicolon separated, UTF-8 or Windows-1251 (Excel's default "CSV" on Ukrainian Windows).
 - Ukrainian range wording works too: `до 5,0 ммоль/л`, `від 1,0`, `від 3 до 5`.
@@ -165,22 +177,25 @@ Test fixtures (synthetic data, regenerate with `npm run fixture`):
 
 | Script | What it does |
 |---|---|
-| `npm run dev` | Dev server |
-| `npm run build` | Typecheck + single-file build to `dist/index.html` |
-| `npm test` | Unit and fixture tests (Vitest) |
-| `npm run typecheck` | TypeScript only |
-| `npm run test:e2e` | Browser security tests on the built page (needs Playwright + Chromium) |
-| `npm run check:dist` | Verify the built page's CSP and absence of network code |
+| `npm run dev` | Dev server for the interface |
+| `npm run server` | The built site with the cabinet server, on this computer |
+| `npm run build` | Typecheck, build to `dist/`, verify it |
+| `npm test` | Unit tests: parsing, ranges, encryption, server and sync |
+| `npm run test:e2e` | Browser tests on the built site (needs Playwright + Chromium) |
+| `npm run deploy` | Build and publish to Cloudflare |
 | `node scripts/check-headers.mjs <url>` | Verify a deployed copy's security headers |
-| `npm run fixture` | Rebuild the sample workbook |
+| `npm run fixture`, `npm run icons` | Rebuild sample files, app icons |
 
 ## Layout
 
-- `src/lib/` — parsing, ranges, flagging, trends, units, search, report (no React; tested)
-- `src/components/` — UI
-- `src/i18n/strings.ts` — all interface text, English and Ukrainian (typed: a missing
-  translation fails the build)
-- `src/data/markerExplanations*.ts` — plain-language marker descriptions (EN, UK)
+- `src/lib/` — parsing, ranges, units (`comparable.ts`), verdicts, history, units, search (no UI; tested)
+- `src/cabinet/` — encryption, sync, the only network code
+- `src/app/`, `src/screens/`, `src/ui/` — state and routes, screens, shared parts
+- `src/i18n/` — all texts, English and Ukrainian (a missing translation fails the build)
+- `src/data/` — marker descriptions, short names, the example
+- `server/` — cabinet API, Cloudflare and local entry points, database schema
+
+The code is written against React and runs on Preact (`preact/compat`), a third of the size.
 
 ## Dependencies
 

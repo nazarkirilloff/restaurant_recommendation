@@ -1,4 +1,5 @@
-import type { CellValue, Marker, Measurement, ParsedWorkbook, ReferenceRange } from "../types";
+import type { Marker, Measurement, ParsedWorkbook, ReferenceRange } from "../types";
+import { flagStatus } from "./flagStatus";
 import { markerKey } from "./markerKey";
 
 export type UnitSystem = "si" | "us";
@@ -60,50 +61,42 @@ function rangeUnitOf(r: ReferenceRange): string | undefined {
   return "unit" in r ? r.unit : undefined;
 }
 
+const known = (nameEn: string): Conversion | undefined => (Object.hasOwn(CONVERSIONS, markerKey(nameEn)) ? CONVERSIONS[markerKey(nameEn)] : undefined);
+
 /** The conversion that applies to this marker, if its unit is the expected SI one. */
 export function conversionFor(marker: Marker): Conversion | null {
-  const c = CONVERSIONS[markerKey(marker.nameEn)];
+  const c = known(marker.nameEn);
   const unit = rangeUnitOf(marker.standard);
   if (!c || !unit || normalizeUnit(unit) !== c.from) return null;
   return c;
 }
 
-function fmt(n: number, decimals: number): string {
-  return n.toFixed(decimals);
+/** Rounded to `d` decimals, as text and as the number that text says. */
+const round = (n: number, d: number) => ({ raw: n.toFixed(d), numeric: Number(n.toFixed(d)) });
+
+function convertValue(m: Measurement, c: Conversion, d: number): Measurement {
+  const v = m.value;
+  if (v.kind !== "number" && v.kind !== "operator") return m;
+  const { raw, numeric } = round(v.numeric * c.factor, d);
+  if (v.kind === "number") return { ...m, raw, value: { kind: "number", numeric, text: raw } };
+  return { ...m, raw: v.op + raw, value: { kind: "operator", op: v.op, numeric, text: v.op + raw } };
 }
 
-function convertValue(v: CellValue, c: Conversion): { value: CellValue; raw?: string } {
-  if (v.kind === "number") {
-    const numeric = v.numeric * c.factor;
-    const raw = fmt(numeric, c.decimals);
-    return { value: { kind: "number", numeric, text: raw }, raw };
-  }
-  if (v.kind === "operator") {
-    const numeric = v.numeric * c.factor;
-    const raw = `${v.op}${fmt(numeric, c.decimals)}`;
-    return { value: { kind: "operator", op: v.op, numeric, text: raw }, raw };
-  }
-  return { value: v };
-}
-
-/**
- * Converts a numeric range. Bounds stay exact (so statuses never change);
- * only the display text is rounded. A range in some other unit is left alone.
- */
-function convertRange(r: ReferenceRange, c: Conversion): ReferenceRange {
+/** A range in some other unit is left alone. */
+function convertRange(r: ReferenceRange, c: Conversion, d: number): ReferenceRange {
   const unit = rangeUnitOf(r);
   if (!unit || normalizeUnit(unit) !== c.from) return r;
   const note = r.note ? ` (${r.note})` : "";
-  const d = (n: number) => fmt(n * c.factor, c.decimals);
+  const at = (n: number) => round(n * c.factor, d);
   switch (r.kind) {
     case "between":
-      return { ...r, low: r.low * c.factor, high: r.high * c.factor, unit: c.to, raw: `${d(r.low)}–${d(r.high)} ${c.to}${note}` };
+      return { ...r, low: at(r.low).numeric, high: at(r.high).numeric, unit: c.to, raw: `${at(r.low).raw}–${at(r.high).raw} ${c.to}${note}` };
     case "lt":
     case "lte":
-      return { ...r, high: r.high * c.factor, unit: c.to, raw: `${r.kind === "lt" ? "<" : "≤"}${d(r.high)} ${c.to}${note}` };
+      return { ...r, high: at(r.high).numeric, unit: c.to, raw: `${r.kind === "lt" ? "<" : "≤"}${at(r.high).raw} ${c.to}${note}` };
     case "gt":
     case "gte":
-      return { ...r, low: r.low * c.factor, unit: c.to, raw: `${r.kind === "gt" ? ">" : "≥"}${d(r.low)} ${c.to}${note}` };
+      return { ...r, low: at(r.low).numeric, unit: c.to, raw: `${r.kind === "gt" ? ">" : "≥"}${at(r.low).raw} ${c.to}${note}` };
     case "none":
       return { ...r, unit: c.to };
     default:
@@ -115,15 +108,21 @@ export function convertMarker(marker: Marker, system: UnitSystem): Marker {
   if (system === "si") return marker;
   const c = conversionFor(marker);
   if (!c) return marker;
-  return {
-    ...marker,
-    standard: convertRange(marker.standard, c),
-    biohacker: convertRange(marker.biohacker, c),
-    measurements: marker.measurements.map((m): Measurement => {
-      const { value, raw } = convertValue(m.value, c);
-      return { ...m, value, raw: raw ?? m.raw };
-    }),
-  };
+  const ranges = (m: Marker) => [m.standard, m.biohacker, ...(m.options?.standard ?? []), ...(m.options?.biohacker ?? [])];
+  const statuses = (m: Marker) => m.measurements.map((x) => ranges(m).map((r) => flagStatus(x.value, r)).join()).join(";");
+  const before = statuses(marker);
+  // "30, from 30, below the range" would be nonsense: more decimals until what is shown agrees with the verdict.
+  for (let d = c.decimals; ; d++) {
+    const each = (r: ReferenceRange) => convertRange(r, c, d);
+    const out: Marker = {
+      ...marker,
+      standard: each(marker.standard),
+      biohacker: each(marker.biohacker),
+      measurements: marker.measurements.map((m) => convertValue(m, c, d)),
+      ...(marker.options && { options: { standard: marker.options.standard?.map(each), biohacker: marker.options.biohacker?.map(each) } }),
+    };
+    if (d >= c.decimals + 6 || statuses(out) === before) return out;
+  }
 }
 
 /** The whole workbook in the chosen unit system (SI = as in the file). */
@@ -137,7 +136,7 @@ export function convertWorkbook(wb: ParsedWorkbook, system: UnitSystem): ParsedW
 
 /** The SI ↔ conventional pair known for a marker name, e.g. mmol/L ↔ mg/dL for LDL. */
 export function molarFactor(nameEn: string): { from: string; to: string; factor: number } | null {
-  const c = CONVERSIONS[markerKey(nameEn)];
+  const c = known(nameEn);
   // "mg/dL BUN" counts only the nitrogen of urea; labs' "mg/dL" may mean either.
   return c && !/BUN/.test(c.to) ? c : null;
 }

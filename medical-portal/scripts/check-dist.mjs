@@ -1,172 +1,131 @@
 #!/usr/bin/env node
-// Verifies the built single-file page keeps its privacy guarantees. Run after
-// `npm run build` (CI does): `node scripts/check-dist.mjs [path/to/index.html]`.
+// Verifies that the built site keeps its privacy guarantees and stays light.
+// Run by `npm run build`; or: node scripts/check-dist.mjs [path/to/dist]
 //
-//  1. A Content-Security-Policy meta tag exists and is strict: no network
-//     connections, no external resources, scripts by hash only, Trusted Types.
-//  2. Every inline script's hash is allowed by it (so the page actually runs).
-//  3. No code — in the page or in base64-inlined workers — uses a network API.
-//  4. No element loads anything from a URL.
+//  1. The page has a strict Content-Security-Policy, before any script, and the
+//     hosting headers repeat it.
+//  2. Its inline script and style are exactly the ones the policy allows.
+//  3. Only one module can send anything: src/cabinet/api.ts, to /api/ only. The
+//     file readers (untrusted input) are in workers that have no network code.
+//  4. Nothing is loaded from another address.
+//  5. The offline worker never touches /api/ and has the right file list.
+//  6. The first visit stays within its size budget.
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { parseAst } from "vite";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 
-const file = process.argv[2] ?? new URL("../dist/index.html", import.meta.url).pathname;
-const html = readFileSync(file, "utf8");
+const dist = process.argv[2] ?? fileURLToPath(new URL("../dist", import.meta.url));
 const failures = [];
 const fail = (msg) => failures.push(msg);
+const read = (name) => {
+  if (existsSync(join(dist, name))) return readFileSync(join(dist, name), "utf8");
+  fail(`${name} is missing`);
+  return "";
+};
+const html = read("index.html");
+const assets = existsSync(join(dist, "assets")) ? readdirSync(join(dist, "assets")) : [];
+const sha = (text) => `'sha256-${createHash("sha256").update(text).digest("base64")}'`;
 
-// --- 1. CSP ------------------------------------------------------------------
+// --- 1. policy ---------------------------------------------------------------------
 const metas = [...html.matchAll(/<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]*)"/gi)];
 if (metas.length !== 1) fail(`expected exactly one CSP meta tag, found ${metas.length}`);
-const policy = new Map(
-  (metas[0]?.[1] ?? "")
-    .split(";")
-    .map((d) => d.trim().split(/\s+/))
-    .filter((parts) => parts[0])
-    .map(([name, ...values]) => [name, values]),
-);
-const exactly = (name, ...values) => {
-  const got = policy.get(name);
-  if (!got || got.join(" ") !== values.join(" ")) fail(`CSP ${name} must be "${values.join(" ")}", got "${got?.join(" ") ?? "(missing)"}"`);
-};
-exactly("default-src", "'none'");
-exactly("connect-src", "'none'");
-exactly("worker-src", "blob:", "'self'"); // 'self' is for sw.js, checked in step 6
-exactly("manifest-src", "'self'");
-exactly("object-src", "'none'");
-exactly("frame-src", "'none'");
-exactly("base-uri", "'none'");
-exactly("form-action", "'none'");
-exactly("require-trusted-types-for", "'script'");
-for (const name of ["img-src", "font-src"]) {
-  const bad = (policy.get(name) ?? []).filter((v) => v !== "data:" && v !== "blob:");
-  if (bad.length) fail(`CSP ${name} may only allow data:/blob:, got ${bad.join(" ")}`);
-}
-const scriptSrc = policy.get("script-src") ?? [];
-const nonHash = scriptSrc.filter((v) => !/^'sha256-[A-Za-z0-9+/=]+'$/.test(v));
-if (scriptSrc.length === 0) fail("CSP script-src missing");
-if (nonHash.length) fail(`CSP script-src may only contain hashes, got ${nonHash.join(" ")}`);
-for (const [name, values] of policy) {
-  if (values.some((v) => /^(https?:|\*|'unsafe-eval'|'strict-dynamic')/.test(v) || (v === "'unsafe-inline'" && name !== "style-src"))) {
-    fail(`CSP ${name} is too permissive: ${values.join(" ")}`);
-  }
-}
-// The CSP must come before any script so it applies to all of them.
-if (metas[0] && html.search(/<script\b/i) < metas[0].index) fail("CSP meta tag comes after a <script>");
-
-// The browser hashes scripts after HTML parsing, which rewrites these characters:
-// with one present the hash below would match while the browser blocks the page.
-if (/[\0\r]/.test(html)) fail("NUL or CR character in the page: browsers would compute other script hashes and block it");
-
-// --- 2. inline scripts are allowed by hash -------------------------------------
+const text = metas[0]?.[1] ?? "";
 const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
-for (const [, attrs, body] of scripts) {
-  if (/\bsrc\s*=/.test(attrs)) fail(`external script: <script${attrs}>`);
-  const hash = `'sha256-${createHash("sha256").update(body).digest("base64")}'`;
-  if (!scriptSrc.includes(hash)) fail(`inline script not allowed by CSP (hash ${hash})`);
+const styles = [...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)];
+const inline = scripts.filter(([, attrs]) => !/\bsrc\s*=/.test(attrs));
+const want = {
+  "default-src": "'none'",
+  "script-src": ["'self'", ...inline.map((m) => sha(m[2]))].join(" "),
+  "style-src": ["'self'", ...styles.map((m) => sha(m[1]))].join(" "),
+  "img-src": "'self' data:",
+  "font-src": "'self'",
+  "connect-src": "'self'",
+  "worker-src": "'self'",
+  "manifest-src": "'self'",
+  "frame-src": "'none'",
+  "object-src": "'none'",
+  "media-src": "'none'",
+  "base-uri": "'none'",
+  "form-action": "'none'",
+  "require-trusted-types-for": "'script'",
+  "trusted-types": "default",
+};
+const got = Object.fromEntries(text.split(";").map((d) => d.trim()).filter(Boolean).map((d) => [d.split(/\s+/)[0], d.split(/\s+/).slice(1).join(" ")]));
+for (const k of new Set([...Object.keys(want), ...Object.keys(got)])) {
+  if (want[k] !== got[k]) fail(`CSP ${k} must be "${want[k] ?? "(absent)"}", got "${got[k] ?? "(missing)"}"`);
 }
-
-// --- 3. parsing stays in the worker; no network APIs anywhere -----------------
-// Inlined workers are large string literals (base64 in Vite 5, plain source in
-// Vite 8). Find them with a real JS parser, so the checker doesn't depend on
-// how the bundler happens to encode them.
-const WORKER_MIN = 50_000;
-const workers = [];
-let mainCode = "";
-for (const [, , body] of scripts) {
-  const cuts = [];
-  const visit = (node) => {
-    if (!node || typeof node !== "object") return;
-    if (Array.isArray(node)) return node.forEach(visit);
-    if (node.type === "Literal" && typeof node.value === "string" && node.value.length >= WORKER_MIN) {
-      cuts.push([node.start, node.end, node.value]);
-      return;
-    }
-    if (node.type === "TemplateLiteral" && node.quasis.length === 1) {
-      const text = node.quasis[0].value.cooked ?? "";
-      if (text.length >= WORKER_MIN) {
-        cuts.push([node.start, node.end, text]);
-        return;
-      }
-    }
-    for (const key in node) if (key !== "type" && key !== "start" && key !== "end") visit(node[key]);
-  };
-  try {
-    visit(parseAst(body));
-  } catch (err) {
-    fail(`an inline script can't be parsed: ${String(err.message ?? err).slice(0, 80)}`);
-    continue;
-  }
-  let rest = "";
-  let at = 0;
-  for (const [start, end, text] of cuts.sort((a, b) => a[0] - b[0])) {
-    rest += body.slice(at, start);
-    at = end;
-    workers.push(/^[A-Za-z0-9+/]+={0,2}$/.test(text) ? Buffer.from(text, "base64").toString("utf8") : text);
-  }
-  mainCode += rest + body.slice(at) + "\n";
+if (metas[0] && html.search(/<(script|style|link)\b/i) < metas[0].index) fail("the CSP meta tag comes after something it must govern");
+const headers = read("_headers");
+if (/^\s*Content-Security-Policy:\s*(.+)$/m.exec(headers)?.[1]?.trim() !== `${text}; frame-ancestors 'none'`) {
+  fail("_headers CSP must equal the page's CSP plus frame-ancestors 'none'");
 }
-if (workers.length === 0) fail("no inlined worker found (is parsing back on the main thread?)");
-if (!workers.some((w) => /onmessage/.test(w) && /openxmlformats/.test(w))) fail("no inlined worker contains the spreadsheet parser");
-if (/openxmlformats|SheetJS/.test(mainCode)) fail("the spreadsheet parser is on the main thread (it must run only in the worker)");
+// The browser hashes inline code after HTML parsing, which rewrites these characters.
+if (/[\0\r]/.test(html)) fail("NUL or CR character in the page: browsers would compute other hashes and block it");
+if (/\s(style|on\w+)\s*=/i.test(html.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, ""))) fail("style or event attributes in the page: the CSP blocks them");
 
+// --- 2. and 4. addresses -------------------------------------------------------------
+const markup = html.replace(/<(script|style)\b([^>]*)>[\s\S]*?<\/\1>/gi, "<$1$2>").replace(/<!--[\s\S]*?-->/g, "");
+const here = (url) => /^\/[\w./-]*$/.test(url) && !url.startsWith("//") && (url === "/" || existsSync(join(dist, url)));
+for (const m of markup.matchAll(/\b(src|href|action|poster|data)\s*=\s*"([^"]*)"/gi)) if (!here(m[2])) fail(`the page points to something else than its own files: ${m[0].slice(0, 80)}`);
+for (const m of styles.flatMap((s) => [...s[1].matchAll(/url\(\s*["']?([^"')]+)|@import/g)])) if (!m[1] || !(here(m[1]) || m[1].startsWith("data:image/svg+xml,"))) fail(`stylesheet loads ${m[0].slice(0, 80)}`);
+for (const { src } of JSON.parse(read("manifest.webmanifest") || '{"icons":[]}').icons) if (!here(src)) fail(`manifest icon ${src} is not a file of the site`);
+
+// --- 3. who can talk to a network -----------------------------------------------------
 const NETWORK = {
-  "fetch()": /\bfetch\s*\(/,
+  fetch: /\bfetch\b/,
   XMLHttpRequest: /XMLHttpRequest/,
   sendBeacon: /sendBeacon/,
-  WebSocket: /new\s+WebSocket\b/,
+  WebSocket: /\bWebSocket/,
+  WebTransport: /\bWebTransport\b/,
   EventSource: /\bEventSource\b/,
-  importScripts: /importScripts\s*\(/,
+  importScripts: /importScripts/,
   RTCPeerConnection: /RTCPeerConnection/,
 };
-const code = [["main thread", mainCode], ...workers.map((w, i) => [`worker ${i + 1}`, w])];
-for (const [where, text] of code) {
-  for (const [api, re] of Object.entries(NETWORK)) if (re.test(text)) fail(`${api} found in ${where}`);
-}
-
-// --- 4. no element loads a URL --------------------------------------------------
-const markup = html.replace(/<script\b[\s\S]*?<\/script>/gi, "").replace(/<style\b[\s\S]*?<\/style>/gi, "");
-for (const m of markup.matchAll(/\b(src|href|action|poster|data)\s*=\s*"([^"]*)"/gi)) {
-  if (!/^(data:|blob:|#|$)/.test(m[2])) fail(`markup loads a URL: ${m[0].slice(0, 80)}`);
-}
-
-// --- 5. hosting headers match the page --------------------------------------------
-const headersFile = new URL("_headers", `file://${file.replace(/[^/]*$/, "")}`);
-let headersText = null;
-try {
-  headersText = readFileSync(headersFile, "utf8");
-} catch {
-  fail("dist/_headers is missing (hosting headers)");
-}
-if (headersText !== null) {
-  const headerCsp = /^\s*Content-Security-Policy:\s*(.+)$/m.exec(headersText)?.[1]?.trim();
-  if (headerCsp !== `${metas[0]?.[1]}; frame-ancestors 'none'`) {
-    fail("_headers CSP must equal the page's CSP plus frame-ancestors 'none'");
+const js = Object.fromEntries(assets.filter((f) => f.endsWith(".js")).map((f) => [f, read(`assets/${f}`)]));
+const senders = [];
+for (const [name, code] of Object.entries(js)) {
+  // The one allowed call, exactly as src/cabinet/api.ts makes it.
+  const calls = code.match(/\bfetch\(`\/api\/\$\{\w+\}`,/g) ?? [];
+  if (calls.length) senders.push(`${name}×${calls.length}`);
+  const rest = code.replace(/\bfetch\(`\/api\/\$\{\w+\}`,/g, "");
+  for (const [api, re] of Object.entries(NETWORK)) {
+    const m = re.exec(rest);
+    if (m) fail(`${api} in assets/${name}: …${rest.slice(Math.max(0, m.index - 40), m.index + 40)}…`);
   }
 }
+if (senders.length !== 1 || !senders[0].endsWith("×1")) fail(`exactly one place may call the server, found: ${senders.join(", ") || "none"}`);
+const parsers = Object.entries(js).filter(([, c]) => /openxmlformats/.test(c)).map(([n]) => n);
+if (parsers.length !== 1 || !/^parse\.worker-/.test(parsers[0])) fail(`the spreadsheet reader must be in its worker only, found in: ${parsers.join(", ") || "nothing"}`);
+const pdf = Object.entries(js).filter(([, c]) => /FlateDecode/.test(c)).map(([n]) => n);
+if (pdf.length !== 1 || !/^pdf\.worker-/.test(pdf[0])) fail(`the PDF reader must be in its worker only, found in: ${pdf.join(", ") || "nothing"}`);
+for (const [name, code] of Object.entries(js)) if (/\.worker-/.test(name) && senders.some((s) => s.startsWith(name)) && code) fail(`${name} may not talk to the server`);
+if (assets.some((f) => f.endsWith(".map"))) fail("source maps in the build");
 
-// --- 6. the offline worker and the app manifest ------------------------------------
-const beside = (name) => {
-  try {
-    return readFileSync(new URL(name, headersFile), "utf8");
-  } catch {
-    fail(`dist/${name} is missing`);
-    return "";
-  }
-};
-const sw = beside("sw.js").replace(/^\s*\/\/.*$/gm, "");
-for (const [api, re] of Object.entries(NETWORK)) if (re.test(sw)) fail(`${api} found in sw.js`);
-if (/\bfetch\b(?!")|\bimport\b|addAll|\.add\(/.test(sw)) fail("sw.js may not load anything itself");
-for (const { src } of JSON.parse(beside("manifest.webmanifest") || '{"icons":[]}').icons) {
-  if (!src.startsWith("data:")) fail(`manifest icon loads a URL: ${src.slice(0, 60)}`);
-}
+// --- 5. offline worker --------------------------------------------------------------------
+const sw = read("sw.js").replace(/^\s*\/\/.*$/gm, "");
+const files = JSON.parse(/const FILES = (\[.*?\]);/.exec(sw)?.[1] ?? "[]");
+if (!files.includes("/") || files.length < 10) fail("sw.js has no file list");
+for (const f of files) if (!here(f)) fail(`sw.js keeps ${f}, which is not a file of the site`);
+if (!/const CACHE = "site-[0-9a-f]{12}"/.test(sw)) fail("sw.js has no version");
+if (/\/api/.test(sw)) fail("sw.js must not mention /api/ (it passes such requests by)");
+if (files.some((f) => /(parse|pdf)\.worker/.test(f))) fail("sw.js would download the big file readers on the first visit");
 
-// --- report -----------------------------------------------------------------------
+// --- 6. size -------------------------------------------------------------------------------
+const zipped = (name) => gzipSync(readFileSync(join(dist, name)), { level: 9 }).length;
+const entry = /<script type="module"[^>]*src="\/([^"]+)"/.exec(html)?.[1];
+const preloaded = [...html.matchAll(/<link rel="modulepreload"[^>]*href="\/([^"]+)"/g)].map((m) => m[1]);
+const fonts = assets.filter((f) => f.endsWith(".woff2"));
+const kb = (n) => Math.round(n / 1000);
+const code = entry ? [ "index.html", entry, ...preloaded ].reduce((n, f) => n + zipped(f), 0) : 0;
+const font = fonts.reduce((n, f) => n + readFileSync(join(dist, "assets", f)).length, 0);
+if (!entry) fail("the page has no module script");
+if (code > 80_000) fail(`the first screen's page and code are ${kb(code)} KB compressed; the budget is 80 KB`);
+if (font > 90_000) fail(`fonts are ${kb(font)} KB; the budget is 90 KB`);
+
 if (failures.length) {
-  console.error(`✗ ${file}\n${failures.map((f) => `  - ${f}`).join("\n")}`);
+  console.error(`✗ ${dist}\n${failures.map((f) => `  - ${f}`).join("\n")}`);
   process.exit(1);
 }
-console.log(
-  `✓ ${file}: strict CSP (${scriptSrc.length} script hashes, Trusted Types), parser only in ${workers.length} worker(s), no network APIs in page or worker, no external resources`,
-);
+console.log(`✓ ${dist}: strict CSP, one module talks to /api/ (${senders[0]}), file readers only in workers without network code, no outside addresses; first screen ${kb(code)} KB + fonts ${kb(font)} KB`);

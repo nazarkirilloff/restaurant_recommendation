@@ -114,7 +114,7 @@ describe("realistic_lab_results.xlsx", () => {
     expect(st("Urine Protein (qual.)")).toEqual(["mismatch", "match", "match"]);
     expect(st("Urine Glucose")).toEqual(["match", "match", "match"]);
     expect(st("Urine Specific Gravity")).toEqual(["high", "normal", "normal"]);
-    expect(st("Urine Leukocytes (micro.)")).toEqual(["normal", "unknown", "normal"]);
+    expect(st("Urine Leukocytes (micro.)")).toEqual(["normal", "normal", "normal"]);
     expect(st("Urine Bacteria")).toEqual(["match", "mismatch", "match"]);
   });
 });

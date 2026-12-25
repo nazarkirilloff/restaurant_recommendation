@@ -36,7 +36,14 @@ describe("flagStatus — numeric", () => {
 
   it("qualitative 'normal' against a numeric range", () => {
     expect(flag("normal", "0–16 µmol/L")).toBe("normal");
-    expect(flag("2–3 per HPF", "0–10/HPF")).toBe("unknown");
+    expect(flag("not detected", "0–16 µmol/L")).toBe("normal");
+    expect(flag("not detected", "<0.14 g/L")).toBe("normal");
+    expect(flag("positive", "<0.14 g/L")).toBe("unknown");
+  });
+  it("a count of cells written as a range", () => {
+    expect(flag("2–3 per HPF", "0–10/HPF")).toBe("normal");
+    expect(flag("15-20 в п/з", "0–5")).toBe("high");
+    expect(flag("4–6", "0–5")).toBe("unknown");
   });
 });
 

@@ -28,7 +28,8 @@ describe("export", () => {
     (name) => {
       const wb = load(name);
       const again = reread(wb);
-      expect(again.data).toEqual(wb.data);
+      // "1,020" is written the way it's understood here.
+      expect(again.data).toEqual(JSON.parse(JSON.stringify(wb.data).replace(/1,020/g, "1.020"), (k, v) => (k === "date" ? new Date(v) : k === "dates" ? v.map((d: string) => new Date(d)) : v)));
       expect(again.info).toEqual(wb.info);
     },
   );

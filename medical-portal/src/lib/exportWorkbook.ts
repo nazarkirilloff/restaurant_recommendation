@@ -1,5 +1,6 @@
 import * as XLSX from "xlsx";
-import { isoDay } from "./dates";
+import { plainNumbers } from "./comparable";
+import { byDay, isoDay } from "./dates";
 import type { Measurement, ParsedWorkbook } from "../types";
 
 // Text goes in as string cells, never formulas, so a value such as "=1+1"
@@ -18,29 +19,42 @@ function cell(m: Measurement | undefined) {
  * Reading the result back gives the same data; colours, formulas and comment
  * columns of the original file are not carried over.
  */
-export function exportWorkbook(wb: ParsedWorkbook): ArrayBuffer {
+export function exportWorkbook(given: ParsedWorkbook): ArrayBuffer {
+  const wb = plainNumbers(given);
   const book = XLSX.utils.book_new();
+  // Excel allows a sheet name once, whatever its case, and 31 characters.
+  const { sex, birthYear } = wb.person;
+  const used = new Set([...(sex || birthYear ? ["profile"] : []), ...(wb.events.length ? ["events"] : [])]);
+  const free = (name: string) => {
+    let out = name.slice(0, 31);
+    for (let n = 2; used.has(out.toLowerCase()); n++) out = `${name.slice(0, 26)} (${n})`;
+    used.add(out.toLowerCase());
+    return out;
+  };
+  // Sheets with results choose first: their names mean something when the file is read back.
+  const dataNames = wb.data.map((s) => free(s.name));
   for (const s of wb.info) {
-    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(s.lines.map((l) => [str(l)])), s.name);
+    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(s.lines.map((l) => [str(l)])), free(s.name));
   }
-  for (const s of wb.data) {
-    const head = ["Marker EN", "Marker UA", "Category", "Reference", "Biohacker Range", ...s.dates.map(isoDay)];
-    const rows = s.markers.map((m) => {
-      const byDay = new Map(m.measurements.map((x) => [x.date.getTime(), x]));
+  for (const [i, s] of wb.data.entries()) {
+    // One column per day, and another for a second result of that day.
+    const results = s.markers.map((m) => byDay(m.measurements));
+    const days = [...new Set([...s.dates.map(isoDay), ...results.flatMap((r) => [...r.keys()])])].sort();
+    const head = ["Marker EN", "Marker UA", "Category", "Reference", "Biohacker Range", ...days.map((d) => d.slice(0, 10))];
+    const rows = s.markers.map((m, j) => {
       return [
         str(m.nameEn),
         str(m.nameUa),
         str(m.category),
         str(m.source?.standard ?? m.standard.raw),
         str(m.source?.biohacker ?? m.biohacker.raw),
-        ...s.dates.map((d) => cell(byDay.get(d.getTime()))),
+        ...days.map((d) => cell(results[j].get(d))),
       ];
     });
     const ws = XLSX.utils.aoa_to_sheet([head.map(str), ...rows]);
-    ws["!cols"] = [28, 34, 20, 24, 28, ...s.dates.map(() => 11)].map((wch) => ({ wch }));
-    XLSX.utils.book_append_sheet(book, ws, s.name);
+    ws["!cols"] = [28, 34, 20, 24, 28, ...days.map(() => 11)].map((wch) => ({ wch }));
+    XLSX.utils.book_append_sheet(book, ws, dataNames[i]);
   }
-  const { sex, birthYear } = wb.person;
   if (sex || birthYear) {
     const rows = [...(sex ? [[str("Sex"), str(sex)]] : []), ...(birthYear ? [[str("Birth year"), { t: "n", v: birthYear }]] : [])];
     XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(rows), "Profile");

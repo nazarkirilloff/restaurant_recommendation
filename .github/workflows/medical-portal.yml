@@ -76,9 +76,9 @@ jobs:
         env:
           TZ: Pacific/Kiritimati
 
-      # Also verifies the built page: strict CSP, parser only in the worker,
-      # no network code (scripts/check-dist.mjs).
-      - name: Build single-file HTML
+      # Also verifies the build (scripts/check-dist.mjs): strict CSP, one module
+      # talks to the server, file readers only in workers, size budget.
+      - name: Build the site
         run: npm run build
 
       - name: Install Chromium for browser tests
@@ -86,17 +86,13 @@ jobs:
           npm install --no-save --ignore-scripts playwright@1.63.0
           npx playwright install --with-deps chromium
 
-      # Hostile files, exfiltration attempts, and the encrypted on-device copy,
-      # against the real built page.
-      - name: Browser security tests
+      # The real built site with its real server: hostile files, exfiltration
+      # attempts, the encrypted cabinet on several devices, PDFs, offline use.
+      - name: Browser tests
         run: npm run test:e2e
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lab-results-portal
-          path: |
-            medical-portal/dist/index.html
-            medical-portal/dist/_headers
-            medical-portal/dist/sw.js
-            medical-portal/dist/manifest.webmanifest
+          path: medical-portal/dist
           if-no-files-found: error

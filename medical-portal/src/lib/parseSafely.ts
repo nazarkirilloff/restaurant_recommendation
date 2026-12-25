@@ -76,6 +76,8 @@ export async function parseSafely(file: File, opts: SafeParseOptions = {}): Prom
     w.onmessage = (e) => finish(e.data as ParseResult);
     w.onerror = (e) => {
       e.preventDefault?.();
+      // A script that didn't arrive has no message; one that broke down has.
+      if (!e.message) return finish({ ok: false, code: "notLoaded", message: "The file reader couldn't be loaded.", detail: "Check the connection and try again." });
       finish({
         ok: false,
         code: "tooComplex",

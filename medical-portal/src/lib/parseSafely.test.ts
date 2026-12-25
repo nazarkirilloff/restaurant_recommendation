@@ -20,7 +20,7 @@ function fakeWorker(behaviour: "answer" | "hang" | "crash", delay = 0) {
       const { name, bytes } = msg as { name: string; bytes: ArrayBuffer };
       if (behaviour === "hang") return;
       setTimeout(() => {
-        if (behaviour === "crash") w.onerror?.({ preventDefault() {} } as ErrorEvent);
+        if (behaviour === "crash") w.onerror?.({ preventDefault() {}, message: "out of memory" } as ErrorEvent);
         else w.onmessage?.({ data: parseBytes(name, bytes) } as MessageEvent);
       }, delay);
     },

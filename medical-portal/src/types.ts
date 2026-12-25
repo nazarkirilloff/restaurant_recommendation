@@ -1,10 +1,17 @@
 export type RangeMode = "standard" | "biohacker";
 
+/** The limits if "1,100" in them means 1100 rather than 1.1; see lib/comparable.ts. */
+export interface Grouped {
+  low?: number;
+  high?: number;
+}
+
 export type ReferenceRange =
   | {
       kind: "between";
       low: number;
       high: number;
+      grouped?: Grouped;
       unit?: string;
       note?: string;
       raw: string;
@@ -12,6 +19,7 @@ export type ReferenceRange =
   | {
       kind: "lt" | "lte";
       high: number;
+      grouped?: Grouped;
       unit?: string;
       note?: string;
       raw: string;
@@ -19,6 +27,7 @@ export type ReferenceRange =
   | {
       kind: "gt" | "gte";
       low: number;
+      grouped?: Grouped;
       unit?: string;
       note?: string;
       raw: string;
@@ -38,6 +47,8 @@ export type ReferenceRange =
       kind: "none";
       /** The file's range is for someone else, e.g. "men"; see lib/person.ts. */
       otherGroup?: string;
+      /** The text can be read in two ways ("<1,000"), so nothing is judged by it. */
+      unclear?: true;
       /** Known even though no range applies. */
       unit?: string;
       /** e.g. "past infection — immunity" from "N/A (past infection — immunity)". */
@@ -61,10 +72,31 @@ export type Status =
   | "info"
   | "unknown";
 
+/** What the comma in "1,100" means; null: nobody can tell. */
+export type Reading = "decimal" | "grouping" | null;
+
 export interface Measurement {
   date: Date;
   raw: string;
   value: CellValue;
+  /** Which stored result this is; stays the same when it's corrected. */
+  id?: string;
+  /** How the file it came from writes numbers, for texts like "1,100"; undefined: as the workbook it is in. */
+  comma?: Reading;
+}
+
+/**
+ * A reference range the portal knows for a marker whose file has none (lib/norms.ts).
+ * used: it is now the marker's `standard`. Otherwise results aren't judged by it, because
+ * shown: methods differ too much; unit: the result's unit is missing or another one;
+ * person: the sex or birth year isn't known; age: it isn't for that age;
+ * fasting: it is for a fasting test only, and the name doesn't say it was one.
+ */
+export interface NormUse {
+  key: string;
+  state: "used" | "shown" | "unit" | "person" | "age" | "fasting";
+  /** Used, but some results get no verdict: the name doesn't say whether the test was fasting, or publications disagree. */
+  open?: "fasting" | "grey";
 }
 
 export interface Marker {
@@ -74,8 +106,17 @@ export interface Marker {
   standard: ReferenceRange;
   biohacker: ReferenceRange;
   measurements: Measurement[];
+  /** Results without a unit, shown apart from the marker of the same name because they may be in another unit. */
+  apart?: true;
+  /** The same for "1,100" in the ranges. */
+  comma?: { standard?: Reading; biohacker?: Reading };
   /** Full cell text where a cell lists ranges for several groups. */
   source?: { standard?: string; biohacker?: string };
+  /** Several of those ranges could apply, because the sex or age isn't known. */
+  options?: Partial<Record<RangeMode, ReferenceRange[]>>;
+  norm?: NormUse;
+  /** The range is for an age: first and last year in which the person was that old. Other results aren't judged by it. */
+  years?: Partial<Record<RangeMode, [number, number]>>;
 }
 
 export interface DataSheet {
@@ -119,10 +160,12 @@ export type ParseErrorCode =
   | "numbersUnreadable"
   | "noResultSheets"
   | "tooComplex"
+  | "notLoaded"
   | "timeout";
 
 export type ParseResult =
-  | { ok: true; workbook: ParsedWorkbook }
+  /** `unread`: places with something that looks like a result but couldn't be read. */
+  | { ok: true; workbook: ParsedWorkbook; unread?: string[] }
   | {
       ok: false;
       /** Stable identifier; the UI shows a translated message for it. */

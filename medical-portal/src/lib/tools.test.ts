@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { compareDates } from "./compare";
 import { parseBytes } from "./parseFile";
+import { needsLook } from "./rows";
 import { calendarFile, monthsBefore, overdue } from "./retest";
 
 const b = readFileSync(fileURLToPath(new URL("../../fixtures/sample_lab_results.xlsx", import.meta.url)));
@@ -18,8 +18,9 @@ describe("overdue", () => {
     expect(names).toContain("Lp(a)"); // last tested 2023
     expect(names).not.toContain("Blood Group ABO");
     expect(names).not.toContain("Total Cholesterol"); // tested 2026-04-22
-    expect(items[0].status).toBe("high");
-    const later = items.slice(items.findIndex((i) => i.status === "normal"));
+    const look = items.map((i) => needsLook(i.verdict));
+    expect(look).toEqual([...look].sort((a, b) => Number(b) - Number(a)));
+    const later = items.slice(items.findIndex((i) => i.verdict.tone === "ok"));
     expect(later.every((i, k) => k === 0 || +later[k - 1].last <= +i.last)).toBe(true);
   });
   it("counts calendar months, also from the 31st", () => {
@@ -37,17 +38,5 @@ describe("calendarFile", () => {
   });
   it("keeps every line within 75 bytes", () => {
     expect(ics.split("\r\n").every((l) => new TextEncoder().encode(l).length <= 75)).toBe(true);
-  });
-});
-
-describe("compareDates", () => {
-  it("compares only markers tested on both days", () => {
-    const s = wb.data[0];
-    const { rows, skipped } = compareDates(s, s.dates[0], s.dates[8], "standard");
-    const tc = rows.find((x) => x.marker.nameEn === "Total Cholesterol")!;
-    expect([tc.from.raw, tc.to.raw, tc.fromStatus, tc.toStatus, tc.change?.tone]).toEqual(["6.12", "4.74", "high", "normal", "better"]);
-    expect(rows.some((x) => x.marker.nameEn === "Lp(a)")).toBe(false);
-    const neither = s.markers.filter((m) => !m.measurements.some((x) => +x.date === +s.dates[0] || +x.date === +s.dates[8]));
-    expect(rows.length + skipped + neither.length).toBe(s.markers.length);
   });
 });
