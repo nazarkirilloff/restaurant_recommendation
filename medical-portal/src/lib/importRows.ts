@@ -2,6 +2,8 @@ import type { ParsedWorkbook } from "../types";
 import { addMarker, setResults, type NewMarker } from "./edit";
 import { rangeWithUnit } from "./labReport";
 import { ownUnit } from "./comparable";
+import { entriesOf } from "./catalogNames";
+import { FASTING } from "./foldName";
 import type { MatchedRow } from "./matchMarker";
 import { rangeUnit } from "./parseReferenceRange";
 import { parseValue } from "./parseValue";
@@ -24,7 +26,10 @@ export const startsTicked = (m: MatchedRow) => m.value !== "" && m.issue !== "un
 /** The marker created for a row the file doesn't have, named as the catalog knows it. */
 export function newMarkerFor({ row, catalog, sheet }: MatchedRow, wb: ParsedWorkbook): NewMarker {
   const taken = (n: string) => wb.data.some((s) => s.name === sheet && s.markers.some((m) => m.nameEn === n));
-  const known = catalog && !taken(catalog.en) ? catalog : null;
+  // Without a range on the report the name decides about the reference range (lib/norms.ts),
+  // so it may not say more than the report: "Glucose" isn't "Glucose (Fasting)".
+  const sure = catalog && (row.range || (entriesOf(row.name).includes(catalog) && (!FASTING.test(catalog.en) || FASTING.test(row.name))));
+  const known = catalog && sure && !taken(catalog.en) ? catalog : null;
   return {
     nameEn: known?.en ?? row.name,
     nameUa: known?.uk ?? "",

@@ -32,6 +32,13 @@ await suite("cabinet", async ({ check, site, browser }) => {
   await pc.page.getByRole("button", { name: "Create a cabinet" }).click();
   await pc.page.getByLabel("Choose a login").fill("olena");
   await pc.page.getByLabel("Choose a password").fill("password1234");
+  const make = () => pc.page.getByRole("button", { name: "Create the cabinet" }).click();
+  await make();
+  check("without the consent nothing happens", await pc.page.getByLabel(/^I agree that/).evaluate((x) => x === document.activeElement && !x.validity.valid));
+  await pc.page.getByLabel(/^I agree that/).check();
+  await make();
+  check("nor without the age", await pc.page.getByLabel(/^I am at least 18/).evaluate((x) => x === document.activeElement && !x.validity.valid));
+  await pc.page.getByLabel(/^I am at least 18/).check();
   await pc.page.getByRole("button", { name: "Create the cabinet" }).click();
   check("an easy password is refused before anything is sent", (await pc.page.getByText("easy to guess").isVisible()) && !pc.api.some((x) => x.path.endsWith("/create")));
   const key = await pc.create("Olena", PW);

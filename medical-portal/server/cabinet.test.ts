@@ -5,6 +5,7 @@ import { argon2id } from "@noble/hashes/argon2.js";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ApiError } from "../src/cabinet/api";
 import { Cabinet, type Deps } from "../src/cabinet/cabinet";
+import { CONSENT } from "../src/cabinet/consent";
 import * as C from "../src/cabinet/crypto";
 import type { LocalCopy, LocalStore, Slot } from "../src/cabinet/localCopy";
 import { weakness } from "../src/cabinet/password";
@@ -451,6 +452,20 @@ describe("someone hostile", () => {
     await b.cabinet.signOutOthers();
     await a.cabinet.pull();
     expect(names(a.cabinet)).toEqual(["a"]);
+  });
+
+  it("isn't created without the consent; its wording and date are kept", async () => {
+    const a = device();
+    const call = a.deps.call;
+    a.deps.call = (what, body) => call(what, { ...(body as object), consent: undefined });
+    expect(await code(a.cabinet.create("agree", PW, false, doc("0")))).toBe("bad_request");
+    a.deps.call = (what, body) => call(what, { ...(body as object), consent: CONSENT + 1 });
+    expect(await code(a.cabinet.create("agree", PW, false, doc("0")))).toBe("bad_request");
+    a.deps.call = call;
+    await a.cabinet.create("agree", PW, false, doc("0"));
+    const { rows } = await db.run<{ consent: number; agreed: number }>("SELECT consent, agreed FROM accounts WHERE id = ?", await C.accountId("agree", a.deps.kdf));
+    expect(rows[0].consent).toBe(CONSENT);
+    expect(rows[0].agreed).toBe(clock);
   });
 
   it("gets a plain refusal for malformed, oversized and unknown requests", async () => {

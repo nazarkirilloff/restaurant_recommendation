@@ -9,7 +9,7 @@ import { changeOf, GroupTile, groupTitle, Head, ModeSwitch, OldDate, Reading, Ro
 const CALM = 6;
 
 export function Overview() {
-  const { t, rows, groups, latest, go, target, demo, cab, closeGuest, pickFile, ask, file } = useApp();
+  const { t, rows, groups, latest, go, target, demo, cab, closeGuest, pickFile, ask, file, view } = useApp();
   const o = t.ui.over;
   const look = rows.filter((r) => needsLook(r.verdict));
   const off = rows.filter((r) => isOff(r.verdict));
@@ -30,7 +30,7 @@ export function Overview() {
         <p>{latest && o.date(showDate(latest, t))} {rest && `${rest}.`}</p>
       </Head>
       {demo && <p className="note"><span>{t.ui.example.banner}</span><button type="button" className="ln" onClick={() => { closeGuest(); pickFile(); }}>{t.ui.example.leave}</button></p>}
-      {!demo && file && needsPerson(file) && (
+      {!demo && file && (needsPerson(file) || (view && needsPerson(view))) && (
         <section className="note"><div><h2>{t.ui.set.needed}</h2><p>{t.ui.set.neededText}</p></div><button type="button" className="bt b2" onClick={() => ask({ k: "person" })}>{t.ui.set.neededButton}</button></section>
       )}
       {look.length > CALM ? <Many look={look} /> : <ByGroup groups={groups} />}

@@ -88,7 +88,11 @@ The whole design is described in `src/cabinet/crypto.ts` and `server/api.ts`.
   profiles, devices, an Excel copy of everything
 - **Medical range ⇄ biohacker targets** from the file; ranges by sex and age
   (`135–175 g/L (men); 120–155 g/L (women 18–50)`); **SI ⇄ US units** for 22 markers.
-  The portal has no ranges of its own: without one in the file there is no verdict
+- **Reference ranges** where the file has none, marked as such, with links to the
+  publications. The laboratory's own range always comes first. They are used only for adults
+  of a known age (and sex, where it matters), in a known unit and for the same test; where
+  laboratories' methods differ too much they are only shown (`src/lib/norms.ts`). A doctor
+  hasn't reviewed them yet
 - **Nothing left out in silence**: cells and date columns that can't be read (say, "5.6"
   that a spreadsheet turned into 5 June) are listed on the screen after opening a file.
 - **No guessing**: results and ranges are brought to one unit first. Where units don't

@@ -76,7 +76,7 @@ export function showVerdict(v: Verdict, t: Strings, lang: Lang, opts: { target?:
   const p = v.percent === null ? null : showPercent(v.percent, t, lang);
   if (v.tone === "high") return (opts.target ? w.highTarget : w.high)(p);
   if (v.tone === "low") return (opts.target ? w.lowTarget : w.low)(p);
-  if (v.unsure) return w.unsure;
+  if (v.unsure) return w.unsure[v.unsure];
   if (v.tone === "ok") return opts.words ? w.match : opts.target ? w.okTarget : w.ok;
   return w[v.tone];
 }

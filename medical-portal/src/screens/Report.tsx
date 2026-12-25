@@ -22,6 +22,8 @@ export function Report() {
   const says = (x: Row) => `${showName(x.marker, lang)} ${showValue(x.latest.raw, lang)}${+x.latest.date !== +latest ? ` (${showDate(x.latest.date, t)})` : ""}`;
   const sex = file?.person?.sex;
   const dev = (x: Row) => (x.verdict.tone === "high" || x.verdict.tone === "low" ? showVerdict(x.verdict, t, lang, { target: target && x.source === "biohacker" }) : "");
+  const byNorm = (x: Row) => x.marker.norm?.state === "used" && x.source === "standard";
+  const range = (x: Row) => showRange(x.range, t, lang) + (byNorm(x) && hasLimits(x) ? " *" : "");
   const opts = [["off", r.oOff], ["returned", r.oReturned], ["ok", r.oOk], ["questions", r.oQuestions], ["full", r.oFull]] as const;
   return (
     <>
@@ -30,7 +32,7 @@ export function Report() {
         <article className="a4" aria-label={r.heading(showDate(latest, t))}>
           <h2>{r.heading(showDate(latest, t))}</h2>
           <p className="a4-p"><span>{r.name}: <i /></span><span>{r.born}: <i /></span><span>{r.sex}: {sex ? r[sex] : <i />}</span></p>
-          {file && needsPerson(file) && <p className="a4-w">{r.noSex}</p>}
+          {file && (needsPerson(file) || (view && needsPerson(view))) && <p className="a4-w">{r.noSex}</p>}
           {show.off && (
             <section>
               <h3>{r.off(off.length)}</h3>
@@ -41,7 +43,7 @@ export function Report() {
                     {off.map((x) => (
                       <tr key={x.id}>
                         <th scope="row">{showName(x.marker, lang)}{+x.latest.date !== +latest && <small>{showDate(x.latest.date, t)}</small>}</th>
-                        <td><b>{showValue(x.latest.raw, lang)}</b> {unitText(x, lang)}</td><td>{showRange(x.range, t, lang)}</td>
+                        <td><b>{showValue(x.latest.raw, lang)}</b> {unitText(x, lang)}</td><td>{range(x)}</td>
                         <td><span className="st"><Sign kind={signOf(x.verdict)} size={11} />{dev(x)}</span></td>
                         <td className="a4-b">{hasLimits(x) && <RowBar r={x} />}</td>
                       </tr>
@@ -57,7 +59,7 @@ export function Report() {
           )}
           {show.ok && (
             <section><h3>{r.ok(count(rows, "ok"), judged)}</h3>
-              <ul className="a4-g">{groups.filter((g) => count(g.rows, "ok")).map((g) => <li key={g.id}><b>{groupTitle(g, t, lang)}</b>: {g.rows.filter((x) => x.verdict.tone === "ok").map(says).join(", ")}</li>)}</ul>
+              <ul className="a4-g">{groups.filter((g) => count(g.rows, "ok")).map((g) => <li key={g.id}><b>{groupTitle(g, t, lang)}</b>: {g.rows.filter((x) => x.verdict.tone === "ok").map((x) => says(x) + (byNorm(x) ? " *" : "")).join(", ")}</li>)}</ul>
               {none.length > 0 && <p className="a4-w"><b>{t.ui.verdict.none}</b>: {none.map(says).join(", ")}</p>}
             </section>
           )}
@@ -70,12 +72,13 @@ export function Report() {
                 {[...new Set(rows.map((x) => x.sheet))].flatMap((s) => groupRows(rows.filter((x) => x.sheet === s))).map((g) => (
                   <tbody key={g.id}>
                     <tr><th colSpan={4} scope="rowgroup" className="a4-h">{g.system === "other" ? groupTitle(g, t, lang) : `${showSheet(g.sheet, t)}: ${groupTitle(g, t, lang)}`}</th></tr>
-                    {g.rows.map((x) => <tr key={x.id}><th scope="row">{showName(x.marker, lang)}</th><td><Sign kind={signOf(x.verdict)} size={9} /> <b>{showValue(x.latest.raw, lang)}</b> {unitText(x, lang)}</td><td>{showRange(x.range, t, lang)}</td><td>{showDate(x.latest.date, t)}</td></tr>)}
+                    {g.rows.map((x) => <tr key={x.id}><th scope="row">{showName(x.marker, lang)}</th><td><Sign kind={signOf(x.verdict)} size={9} /> <b>{showValue(x.latest.raw, lang)}</b> {unitText(x, lang)}</td><td>{range(x)}</td><td>{showDate(x.latest.date, t)}</td></tr>)}
                   </tbody>
                 ))}
               </table>
             </section>
           )}
+          {rows.some((x) => byNorm(x) && hasLimits(x)) && <p className="a4-n">{r.normMark}</p>}
           <p className="a4-n">{demo && <b>{t.ui.example.banner} </b>}{r.foot(target ? r.target : r.medical)}</p>
         </article>
         <aside className="card">

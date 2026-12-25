@@ -27,7 +27,7 @@ const RULES = WORDS.map(([k, re]) => [k, new RegExp(re.source.replaceAll(String.
 const find = (text: string) => RULES.find(([, re]) => re.test(clean(text)))?.[0];
 
 /** Sheets with tests of something other than blood keep the file's own groups. */
-const NOT_BLOOD = /urin|сеч|stool|fecal|faecal|feces|кал(?!ьц|ій)|сперм|semen/;
+const NOT_BLOOD = /(?<!\p{L})(?:зас|csf|swab|мазок|мазк\p{L}*)(?!\p{L})|копрограм|ліквор|спинномозк|cerebrospin|плевр|pleural|синов|synov|слин|saliva|мокрот|sputum|рідин|(?<!\p{L})fluid|urin|сеч|stool|fecal|faecal|feces|кал(?!ьц|ій)|сперм|semen/u;
 export const isBloodSheet = (name: string) => !NOT_BLOOD.test(name.toLowerCase());
 
 export function systemOf(marker: Marker, sheet: string): SystemKey {

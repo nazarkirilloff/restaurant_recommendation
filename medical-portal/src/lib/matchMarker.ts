@@ -1,6 +1,8 @@
-import { MARKER_CATALOG, type CatalogEntry } from "../data/markerCatalog";
+import type { CatalogEntry } from "../data/markerCatalog";
 import type { Marker, ParsedWorkbook } from "../types";
+import { catalogIndex, inParentheses, otherTest, unfit, withoutParentheses } from "./catalogNames";
 import { doubtful } from "./comparable";
+import { foldName } from "./foldName";
 import { sectionOf, type ReportRow, type Section } from "./labReport";
 import { parseReferenceRange, rangeUnit } from "./parseReferenceRange";
 import { parseValue } from "./parseValue";
@@ -10,33 +12,16 @@ import { conversionFactor, parseUnit } from "./unitMath";
 // (after normalisation) count; anything uncertain is left for the user, since
 // filing a result under the wrong marker is worse than asking.
 
-const LOOKALIKE: Record<string, string> = { а: "a", в: "b", е: "e", к: "k", м: "m", н: "h", о: "o", р: "p", с: "c", т: "t", у: "y", х: "x", і: "i", ґ: "г" };
-
-/** Case, punctuation and Cyrillic/Latin lookalikes ("Т4" vs "T4") removed. */
-export function foldName(name: string): string {
-  return name
-    .toLowerCase()
-    .replace(/['’ʼ`]/g, "")
-    .replace(/%/g, " percent ")
-    .replace(/#/g, " count ")
-    .replace(/[авекмнорстухіґ]/g, (c) => LOOKALIKE[c])
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim();
-}
-
 /** The name, the name without its parentheses, and what is inside them. */
 function variants(name: string): string[] {
-  const inner = [...name.matchAll(/\(([^()]+)\)/g)].map((m) => m[1]).filter((x) => x.length > 1 && x !== "%" && !/абс|крові|сироватк|men|fasting|натщ/i.test(x));
-  const outer = name.replace(/\([^()]*\)/g, " ");
+  const inner = inParentheses(name).filter((x) => x.length > 1 && x !== "%" && !/абс|крові|сироватк|men|fasting|натщ/i.test(x));
+  if (otherTest(name)) return [foldName(name)];
+  const outer = withoutParentheses(name);
   return [...new Set([name, outer, ...inner, ...outer.split(/\s*[,/]\s+/)].map(foldName).filter(Boolean))];
 }
 
-const catalogIndex = new Map<string, CatalogEntry[]>();
-for (const c of MARKER_CATALOG) {
-  for (const v of new Set([c.en, c.uk, ...c.aliases].map(foldName))) catalogIndex.set(v, [...(catalogIndex.get(v) ?? []), c]);
-}
-
 function catalogEntry(name: string, form: CatalogEntry["form"]): CatalogEntry | null {
+  if (otherTest(name)) return null;
   const found = new Set<CatalogEntry>();
   // The full name decides if it is known; its parts are tried only otherwise.
   for (const v of variants(name)) {
@@ -93,7 +78,7 @@ export function matchRows(rows: ReportRow[], wb: ParsedWorkbook): MatchedRow[] {
     const sheet = sheets[0]?.name ?? { blood: "Blood", urine: "Urine", stool: "Stool" }[section];
     const names = new Set(variants(section === "blood" ? row.name : stripSection(row.name)));
     // Urine and stool share names with blood tests, so the catalog is blood-only.
-    const catalog = section === "blood" ? catalogEntry(row.name, form) : null;
+    const catalog = section === "blood" && !unfit(row.name, row.unit) ? catalogEntry(row.name, form) : null;
 
     const hits: { sheet: string; marker: number }[] = [];
     const byCatalog: typeof hits = [];

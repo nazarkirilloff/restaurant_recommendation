@@ -85,6 +85,20 @@ export interface Measurement {
   comma?: Reading;
 }
 
+/**
+ * A reference range the portal knows for a marker whose file has none (lib/norms.ts).
+ * used: it is now the marker's `standard`. Otherwise results aren't judged by it, because
+ * shown: methods differ too much; unit: the result's unit is missing or another one;
+ * person: the sex or birth year isn't known; age: it isn't for that age;
+ * fasting: it is for a fasting test only, and the name doesn't say it was one.
+ */
+export interface NormUse {
+  key: string;
+  state: "used" | "shown" | "unit" | "person" | "age" | "fasting";
+  /** Used, but some results get no verdict: the name doesn't say whether the test was fasting, or publications disagree. */
+  open?: "fasting" | "grey";
+}
+
 export interface Marker {
   nameEn: string;
   nameUa: string;
@@ -100,6 +114,7 @@ export interface Marker {
   source?: { standard?: string; biohacker?: string };
   /** Several of those ranges could apply, because the sex or age isn't known. */
   options?: Partial<Record<RangeMode, ReferenceRange[]>>;
+  norm?: NormUse;
   /** The range is for an age: first and last year in which the person was that old. Other results aren't judged by it. */
   years?: Partial<Record<RangeMode, [number, number]>>;
 }

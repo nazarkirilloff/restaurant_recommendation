@@ -21,7 +21,7 @@ export interface Verdict {
   /** Meets the personal target but not the medical range, which is what is reported. */
   medical?: true;
   /** Depends on the sex or age, which isn't known. */
-  unsure?: true;
+  unsure?: "person" | "fasting" | "grey";
   /** Found, but a trace of an old infection (IgG) that most people have. */
   quiet?: true;
 }
@@ -47,9 +47,11 @@ const ABSENCE = /negativ|не виявлено|негатив|not detected/i;
 
 export function judge(value: CellValue, marker: Marker, mode: RangeMode): Verdict {
   const { range, source } = activeRange(marker, mode);
+  const state = marker.norm?.state;
+  if (range.kind === "none" && (state === "person" || state === "fasting") && isNumeric(value)) return { tone: "none", percent: null, soft: false, unsure: state };
   const options = marker.options?.[source];
   const all = options?.map((r) => judgeBy(value, r, marker));
-  const v: Verdict = all?.some((x) => x.tone !== all[0].tone) ? { tone: "none", percent: null, soft: false, unsure: true } : judgeBy(value, range, marker);
+  const v: Verdict = all?.some((x) => x.tone !== all[0].tone) ? { tone: "none", percent: null, soft: false, unsure: (source === "standard" && marker.norm?.open) || "person" } : judgeBy(value, range, marker);
   if (source === "standard" || marker.standard.kind === "none") return v;
   const medical = judge(value, marker, "standard");
   if (isOff(v)) return { ...v, soft: medical.tone === "ok" };

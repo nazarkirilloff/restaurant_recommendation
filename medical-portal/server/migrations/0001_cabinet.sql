@@ -7,7 +7,9 @@ CREATE TABLE accounts (
   key_pw    TEXT NOT NULL,                 -- vault key wrapped by the password, encrypted again with the server secret
   key_rec   TEXT NOT NULL,                 -- vault key wrapped by the recovery key
   vault     TEXT NOT NULL,
-  rev       INTEGER NOT NULL
+  rev       INTEGER NOT NULL,
+  consent   INTEGER NOT NULL,              -- wording agreed to when creating it (src/cabinet/consent.ts)
+  agreed    INTEGER NOT NULL               -- and when
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE sessions (

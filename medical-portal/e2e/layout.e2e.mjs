@@ -73,6 +73,13 @@ await suite("layout", async ({ check, site, browser }) => {
     await p.setInputFiles("input[type=file]", FIX("realistic_lab_results.xlsx"));
     await p.locator(".tiles").waitFor();
     await look("overview, all in range");
+    await p.reload();
+    await p.setInputFiles("input[type=file]", { name: "n.csv", mimeType: "text/csv", buffer: Buffer.from("Marker EN,Marker UA,2025-01-05\nFerritin,Феритин,250 ng/mL\n") });
+    await p.locator(".op, .tiles").first().waitFor();
+    await nav(1);
+    await p.locator(".op li button").first().click();
+    await p.locator(".dt .src summary").click();
+    await look("marker with a reference range");
     await nav(5);
     await look("cabinet of a guest");
     await btn(say.create).click();
@@ -80,6 +87,7 @@ await suite("layout", async ({ check, site, browser }) => {
     await look("create");
     await p.locator("form input").nth(0).fill(`layout-${locale}`);
     await p.locator("form input").nth(1).fill("ворона краде сім яблук");
+    for (const i of [1, 2]) await p.locator("form input[type=checkbox]").nth(i).check();
     await p.locator("form button[type=submit]").click();
     await p.locator(".key").waitFor();
     await look("key");

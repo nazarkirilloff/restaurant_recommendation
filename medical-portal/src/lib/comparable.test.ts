@@ -130,7 +130,7 @@ describe("sex and age", () => {
   const line: Line = ["Hemoglobin", "130–170 (men); 120–150 (women)", "", "125"];
   it("gives no verdict while the answer depends on them", () => {
     const [r] = rows(book(line));
-    expect(r.verdict).toMatchObject({ tone: "none", unsure: true });
+    expect(r.verdict).toMatchObject({ tone: "none", unsure: "person" });
   });
   it("gives one when all agree, or once they are known", () => {
     expect(tone(["Hemoglobin", "130–170 (men); 120–150 (women)", "", "140"])).toBe("ok");

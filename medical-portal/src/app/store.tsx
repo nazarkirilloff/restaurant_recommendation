@@ -40,6 +40,8 @@ export interface AppState {
   file: ParsedWorkbook | null;
   /** The same, judged for the person and in the chosen units. */
   view: ParsedWorkbook | null;
+  /** The reference ranges, once loaded. */
+  norms: typeof import("../lib/norms") | null;
   rows: Row[];
   groups: Group[];
   latest: Date | null;
@@ -216,7 +218,17 @@ export function AppProvider({ children }: { children: (toastText: string | null)
   }, [inside, go]);
 
   const file = useMemo(() => (doc ? open(doc, person) : (guest?.wb ?? null)), [doc, person, guest]);
-  const view = useMemo(() => (file ? convertWorkbook(comparable(forPerson(file)), units) : null), [file, units]);
+  // The table of reference ranges comes after the first screen.
+  const [norms, setNorms] = useState<typeof import("../lib/norms") | null>(null);
+  useEffect(() => {
+    if (file && !norms) void import("../lib/norms").then((m) => setNorms(m), () => undefined);
+  }, [file, norms]);
+  const view = useMemo(() => {
+    if (!file) return null;
+    const mine = forPerson(file);
+    const plain = comparable(mine);
+    return convertWorkbook(norms ? norms.withNorms(plain, mine) : plain, units);
+  }, [file, units, norms]);
   const rows = useMemo(() => (view ? buildRows(view, mode) : []), [view, mode]);
   const groups = useMemo(() => groupRows(rows), [rows]);
   const latest = useMemo(() => rows.reduce<Date | null>((d, r) => (!d || r.latest.date > d ? r.latest.date : d), null), [rows]);
@@ -292,7 +304,7 @@ export function AppProvider({ children }: { children: (toastText: string | null)
   );
 
   const value: AppState = {
-    t, lang, ...router, go, cab, file, view, rows, groups, latest, demo: !!guest?.demo && !inside, people, person, setPerson: setChosen,
+    t, lang, ...router, go, cab, file, view, norms, rows, groups, latest, demo: !!guest?.demo && !inside, people, person, setPerson: setChosen,
     mode, setMode, target: mode === "biohacker", units, setUnits, dark: theme === "dark", setDark: (d) => setTheme(d ? "dark" : "light"),
     commit, add, addTo, openFile, pickFile: () => picker.current?.click(), reading, failure, clearFailure: () => setFailure(null), unread, clearUnread: () => setUnread([]),
     openExample: () => void import("../data/example").then((m) => {

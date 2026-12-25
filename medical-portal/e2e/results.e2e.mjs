@@ -152,4 +152,31 @@ await suite("result", async ({ check, site, browser }) => {
 
   check("nothing was sent to the server but the question whether a cabinet is open", a.api.every((x) => x.body === "" || x.body === "{}"), JSON.stringify(a.api));
   check("no errors, violations or outside requests", a.bad.length === 0, a.bad.join(" | "));
+
+  // Without a range in the file, a reference range steps in, and says what it is.
+  const b = await openPage(await browser.newContext({ locale: "en-GB", viewport: { width: 1280, height: 900 } }), site.url);
+  const says = async (n) => (await b.find(n)).innerText();
+  await b.open({ name: "norms.csv", mimeType: "text/csv", buffer: Buffer.from("Marker EN,Reference,2025-01-05\nHemoglobin,,120 g/L\nLDL Cholesterol,,3.6 mmol/L\nALT,<60 U/L,50 U/L\nFree T4 (FT4),,30 pmol/L\n") });
+  await b.loaded();
+  check("without sex and age there is no verdict by it", /Depends on sex or age/.test(await says("Hemoglobin")), await says("Hemoglobin"));
+  await b.go("Overview");
+  await b.page.getByRole("button", { name: "Set sex and age" }).click();
+  await b.dlg.getByLabel(/^Sex/).selectOption("male");
+  await b.dlg.getByLabel("Birth year").fill("1980");
+  await b.dlg.getByRole("button", { name: "Save", exact: true }).click();
+  check("a marker without a range is compared with the reference one", /below/.test(await says("Hemoglobin")) && /above/.test(await says("LDL Cholesterol")), await says("Hemoglobin"));
+  check("the laboratory's own range stays in force", /In range/.test(await says("ALT")), await says("ALT"));
+  check("one that depends on the method is only shown", /No verdict/.test(await says("Free T4 (FT4)")), await says("Free T4 (FT4)"));
+  await (await b.find("Hemoglobin")).click();
+  await b.page.locator(".src summary").click();
+  const link = b.page.locator(".src a").first();
+  check("the marker's page names the range and links its sources", /Reference range: 130\D+170 g/.test(await b.page.locator(".dt-v").innerText()) && /ncbi\.nlm\.nih\.gov/.test(await link.getAttribute("href")) && /noreferrer/.test(await link.getAttribute("rel")), await b.page.locator(".dt-v").innerText());
+  await b.page.locator(".dt").screenshot({ path: process.env.SHOT ?? "/dev/null", type: "png" });
+  await b.go("Report");
+  check("the report marks such ranges", /130\D+170 \*/.test(await b.page.locator(".a4").innerText()) && /\* The file has no range/.test(await b.page.locator(".a4").innerText()), await b.page.locator(".a4").innerText());
+  await b.go("Cabinet");
+  const sheet = XLSX.read((await b.download(b.page.getByRole("button", { name: "Download the table" }))).bytes).Sheets;
+  check("they never get into the exported table", !/130|3\.0 mmol/.test(JSON.stringify(sheet)) && /60 U/.test(JSON.stringify(sheet)), JSON.stringify(sheet).slice(0, 400));
+
+  check("…without errors or outside requests", b.bad.length === 0 && b.api.every((x) => x.body === "" || x.body === "{}"), b.bad.join(" | "));
 });

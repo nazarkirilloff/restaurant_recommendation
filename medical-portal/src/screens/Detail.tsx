@@ -13,7 +13,7 @@ import { Icon, Plate } from "../ui/marks";
 import { changeOf, earlier, groupTitle, hasLimits, isWord, RowValue, RowVerdict, unitText, VerdictLine } from "../ui/parts";
 
 export function Detail({ id }: { id: string }) {
-  const { t, lang, rows, view, back, go, ask, demo } = useApp();
+  const { t, lang, rows, view, file, norms, back, go, ask, demo } = useApp();
   const d = t.ui.detail;
   const r = rows.find((x) => x.id === id);
   const [about, setAbout] = useState<Explanation | null | undefined>(undefined);
@@ -41,8 +41,10 @@ export function Detail({ id }: { id: string }) {
     c === "same" ? d.sameAs(showDate(earlier(r)!.date, t)) : c ? d.change(c.text, c.more, showDate(c.since, t)) : m.measurements.length < 2 && d.one,
     since && points.length > 1 && +since !== +r.latest.date && !words && (target ? d.sinceTarget : d.since)(showDate(since, t)),
   ].filter(Boolean).join(". ");
-  const options = r.verdict.unsure ? (m.options?.[r.source] ?? []) : [];
-  const medical = options.length ? [] : [m.standard];
+  const options = r.verdict.unsure && !(m.norm && !target) ? (m.options?.[r.source] ?? []) : [];
+  const norm = m.norm && norms?.aboutNorm(m.norm, file?.person ?? {});
+  const byNorm = m.norm?.state === "used";
+  const medical = options.length || byNorm ? [] : [m.standard];
   const censored = r.latest.value.kind === "operator" ? (/[<≤]/.test(r.latest.value.op) ? d.limitBelow : d.limitAbove) : null;
   return (
     <div className="dt">
@@ -60,11 +62,11 @@ export function Detail({ id }: { id: string }) {
         <p className="mu">{showDate(r.latest.date, t)}</p>
         {hasLimits(r) && (
           <div className="dt-b">
-            <span>{target ? d.personal : d.medical}: {showRange(r.range, t, lang)} {unit}</span>
+            <span>{target ? d.personal : byNorm ? d.norm : d.medical}: {showRange(r.range, t, lang)} {unit}</span>
             <NormBar value={r.latest} range={r.range} verdict={r.verdict} target={target} />
           </div>
         )}
-        {r.verdict.unsure && !demo && <button type="button" className="ln" onClick={() => ask({ k: "person" })}>{t.ui.set.neededButton}</button>}
+        {r.verdict.unsure === "person" && m.norm?.state !== "used" && !demo && <button type="button" className="ln" onClick={() => ask({ k: "person" })}>{t.ui.set.neededButton}</button>}
         {both && !target && !isWord(r) && <p className="mu">{d.personal}: {showRange(m.biohacker, t, lang)} {showUnit("unit" in m.biohacker ? m.biohacker.unit : "", lang)}</p>}
         {near !== null && near >= 0 && <p className="mu">{d.room(showPercent(near, t, lang))}</p>}
       </section>
@@ -79,9 +81,16 @@ export function Detail({ id }: { id: string }) {
         <h2>{d.source}</h2>
         <dl>
           {[...options, ...medical].map((x, i) => x.kind !== "none" && <div key={i}><dt>{options.length && target ? d.personal : d.medical}</dt><dd>{showRange(x, t, lang)} {showUnit(rangeUnit(x), lang)}{x.note && <small>{x.note}</small>}</dd></div>)}
+          {norm?.lines.map((x, i) => <div key={`n${i}`}><dt>{d.norm}</dt><dd>{showRange(x.range, t, lang)} {showUnit(rangeUnit(x.range), lang)}{x.who && <small>{typeof x.who === "string" ? d[x.who] : d.years(...x.who)}</small>}</dd></div>)}
           {!(options.length && target) && m.biohacker.kind !== "none" && <div><dt>{d.personal}</dt><dd>{showRange(m.biohacker, t, lang)} {showUnit(rangeUnit(m.biohacker), lang)}{m.biohacker.note && <small>{m.biohacker.note}</small>}</dd></div>}
         </dl>
-        <p className="mu">{m.standard.kind === "none" && "otherGroup" in m.standard && m.standard.otherGroup ? d.otherGroup(m.standard.otherGroup) : m.standard.kind === "none" && m.standard.unclear ? d.unclear(m.standard.raw) : m.standard.kind === "none" ? d.noRange : `${d.yourFile[0].toUpperCase()}${d.yourFile.slice(1)}.`} {t.ui.over.disclaimer}</p>
+        <p className="mu">{m.norm ? (m.norm.state === "used" ? d.normUsed : d.normNot[m.norm.state]) : m.standard.kind === "none" && "otherGroup" in m.standard && m.standard.otherGroup ? d.otherGroup(m.standard.otherGroup) : m.standard.kind === "none" && m.standard.unclear ? d.unclear(m.standard.raw) : m.standard.kind === "none" ? d.noRange : `${d.yourFile[0].toUpperCase()}${d.yourFile.slice(1)}.`} {t.ui.over.disclaimer}</p>
+        {norm && <p>{norm.note[lang === "uk" ? 1 : 0]}</p>}
+        {norm && (
+          <details className="src"><summary>{d.sources} ({norm.sources.length})</summary>
+            <ul>{norm.sources.map(([url, title, year]) => <li key={url + title}><a href={url} target="_blank" rel="noopener noreferrer" lang="en">{title}</a>, {year}</li>)}</ul>
+          </details>
+        )}
       </section>
       <section className="dt-l">
         <h2>{d.results}</h2>

@@ -204,9 +204,9 @@ export function Field({ label, value, onChange, hint, error, complete, password 
     </div>
   );
 }
-export function Check({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void }) {
+export function Check({ label, hint, checked, required, onChange }: { label: string; hint?: string; checked: boolean; required?: boolean; onChange: (v: boolean) => void }) {
   return (
-    <label className="ck"><input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} /><span>{label}{hint && <small>{hint}</small>}</span></label>
+    <label className="ck"><input type="checkbox" checked={checked} required={required} onChange={(e) => onChange(e.target.checked)} /><span>{label}{hint && <small>{hint}</small>}</span></label>
   );
 }
 

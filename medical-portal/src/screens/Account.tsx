@@ -1,4 +1,5 @@
 // Creating a cabinet, signing in, recovering it with the key.
+import { MIN_AGE } from "../cabinet/consent";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useApp } from "../app/store";
 import { ApiError } from "../cabinet/api";
@@ -77,6 +78,8 @@ export function Create() {
   const [login, setLogin] = useState("");
   const [pw, setPw] = useState("");
   const [stay, setStay] = useState(false);
+  const [agreed, setAgreed] = useState(false);
+  const [adult, setAdult] = useState(false);
   const [busy, setBusy] = useState(false);
   const [bad, setBad] = useState<Trouble | null>(null);
   const [tried, setTried] = useState(false);
@@ -86,7 +89,7 @@ export function Create() {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setTried(true);
-    if (busy || short || weak) return;
+    if (busy || short || weak || !agreed || !adult) return;
     setBusy(true);
     setBad(null);
     cabinet.create(login, pw, stay, docForNew()).then((code) => { showKey({ login: login.trim(), code }); go({ at: "over" }, true); }, (err) => {
@@ -102,6 +105,8 @@ export function Create() {
         <Field label={a.newLogin} value={login} onChange={setLogin} complete="username" maxLength={MAX_LOGIN} hint={/@|^\+?\d{9,}$/.test(login) ? a.loginContact : a.loginHint} error={tried ? short : null} />
         <Field label={a.newPassword} value={pw} onChange={setPw} complete="new-password" password hint={a.passwordHint(MIN_PASSWORD)} error={tried || [...pw].length >= MIN_PASSWORD ? weak : null} />
         <Check label={a.stay} hint={a.stayHint} checked={stay} onChange={setStay} />
+        <Check label={a.consent} hint={a.consentHint} checked={agreed} required onChange={setAgreed} />
+        <Check label={a.adult(MIN_AGE)} checked={adult} required onChange={setAdult} />
         <button type="submit" className="bt b3" disabled={busy}>{busy ? a.busyKey : a.create}</button>
         <p className="mu">{a.how} <button type="button" className="ln" onClick={() => ask({ k: "privacy" })}>{t.ui.privacy.link}</button></p>
       </form>

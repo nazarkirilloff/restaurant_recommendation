@@ -84,6 +84,8 @@ export async function openPage(context, url, { expect = /$^/ } = {}) {
       await page.getByLabel("Choose a login").fill(login);
       await page.getByLabel("Choose a password").fill(password);
       if (stay) await page.getByLabel(/^Stay signed in/).check();
+      await page.getByLabel(/^I agree that/).check();
+      await page.getByLabel(/^I am at least 18/).check();
       await page.getByRole("button", { name: "Create the cabinet" }).click();
       await page.getByRole("heading", { name: "Save your recovery key" }).waitFor();
       const key = (await page.locator(".key span").allInnerTexts()).join("-");

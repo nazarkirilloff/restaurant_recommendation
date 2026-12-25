@@ -1,5 +1,6 @@
 // The signed-in cabinet: holds the open vault, saves it, and keeps it in step
 // with the person's other devices. No React in here (see useCabinet.ts).
+import { CONSENT } from "./consent";
 import * as api from "./api";
 import { ApiError } from "./api";
 import * as C from "./crypto";
@@ -135,6 +136,7 @@ export class Cabinet {
         keyRec: await C.wrapKey(rec, raw),
         vault: await C.sealDoc(key, pw.id, 1, doc),
         stay,
+        consent: CONSENT,
       });
       await this.#enter({ id: pw.id, login: login.trim(), key, doc, rev: 1, dirty: false, stay, sync: "saved", merged: 0 });
     } catch (e) {

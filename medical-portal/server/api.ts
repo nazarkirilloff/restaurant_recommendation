@@ -4,6 +4,8 @@
 // writes no logs. Runs as a Cloudflare Worker (worker.ts) and, for development
 // and tests, in Node (node.ts); both give it a database and a secret.
 
+import { CONSENT } from "../src/cabinet/consent.ts";
+
 export interface Db {
   run<T = Record<string, unknown>>(sql: string, ...args: (string | number)[]): Promise<{ rows: T[]; changes: number }>;
   /** All or nothing. */
@@ -268,6 +270,7 @@ async function route(req: Request, env: Env): Promise<Response> {
     case "POST /api/create": {
       const b = await readBody(req);
       const id = accountId(b);
+      if (b.consent !== CONSENT) throw new Refusal(400, "bad_request");
       const row = [
         id,
         await keys.mac("password", proof(b, "auth")),
@@ -275,7 +278,9 @@ async function route(req: Request, env: Env): Promise<Response> {
         await keys.seal(id, wrapped(b, "keyPw")),
         wrapped(b, "keyRec"),
         vaultOf(b),
-      ];
+        CONSENT,
+        now,
+      ] as const;
       await spend("create", env.ip);
       await spend("createBlock", block);
       await spend("createAll", "");
@@ -284,7 +289,7 @@ async function route(req: Request, env: Env): Promise<Response> {
       const s = await newSession(id, b.stay === true, row[1]);
       // One transaction: an account without the session, or the other way round, would strand the person.
       const [added] = await db.batch([
-        ["INSERT INTO accounts (id, auth_pw, auth_rec, key_pw, key_rec, vault, rev) VALUES (?, ?, ?, ?, ?, ?, 1) ON CONFLICT DO NOTHING", ...row],
+        ["INSERT INTO accounts (id, auth_pw, auth_rec, key_pw, key_rec, vault, consent, agreed, rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1) ON CONFLICT DO NOTHING", ...row],
         // The recovery proof is new for every cabinet, so this matches only the row just added.
         [`${s.add[0]} AND auth_rec = ?`, ...(s.add.slice(1) as string[]), row[2]],
       ]);

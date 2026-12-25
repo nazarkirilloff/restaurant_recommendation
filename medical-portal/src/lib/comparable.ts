@@ -67,7 +67,7 @@ export function likelyIn(range: ReferenceRange, nameEn: string, results: Measure
   return fits(1) && !(k && fits(k));
 }
 
-function rangeTimes(r: ReferenceRange, k: number, unit: string): ReferenceRange {
+export function rangeTimes(r: ReferenceRange, k: number, unit: string): ReferenceRange {
   const note = r.note ? ` (${r.note})` : "";
   switch (r.kind) {
     case "between": {

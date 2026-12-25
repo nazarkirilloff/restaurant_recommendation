@@ -4,8 +4,8 @@ import { parseReferenceRange } from "./parseReferenceRange";
 // Reference ranges often hold for one sex or age only: "135–175 g/L (men)".
 // A cell may also list several, separated by ";":
 //   "135–175 g/L (men); 120–155 g/L (women)".
-// The portal never supplies ranges of its own: it picks the one written for
-// the person, and gives no verdict when the file has none that applies.
+// This picks the one written for the person, and gives no verdict when the file
+// has only others. For markers without any range see lib/norms.ts.
 
 export interface Group {
   sex?: "male" | "female";
@@ -138,6 +138,7 @@ export function needsPerson(wb: ParsedWorkbook): boolean {
   const p = wb.person;
   return wb.data.some((s) =>
     s.markers.some((m) => {
+      if (m.norm?.state === "person") return true;
       const g = groupOf(m.standard.note);
       return (g.sex !== undefined && !p.sex) || ((g.minAge !== undefined || g.maxAge !== undefined) && p.birthYear === undefined);
     }),
