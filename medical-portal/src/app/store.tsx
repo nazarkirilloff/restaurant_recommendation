@@ -1,0 +1,276 @@
+// Everything the screens share: whose results are open, how they are judged,
+// and the ways to change them. Results come either from the cabinet (saved,
+// encrypted) or from a file that is only on this screen.
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { cabinet } from "../cabinet/browser";
+import type { CabinetState } from "../cabinet/cabinet";
+import { clashes, combine, emptyDoc, getWorkbook, newPersonId, profiles, putWorkbook, type Profile, type VaultDoc } from "../cabinet/vaultDoc";
+import { useI18n } from "../i18n/I18n";
+import type { Lang, Strings } from "../i18n/strings";
+import { emptyWorkbook } from "../lib/edit";
+import { forPerson } from "../lib/person";
+import { buildRows, groupRows, type Group, type Row } from "../lib/rows";
+import { convertWorkbook, type UnitSystem } from "../lib/units";
+import { parseInBrowser } from "../lib/parseInBrowser";
+import type { ParsedWorkbook, ParseResult, RangeMode } from "../types";
+import { useRouter, type Route } from "./router";
+
+export type Dialog =
+  | { k: "add" } | { k: "settings" } | { k: "person" } | { k: "events" } | { k: "retest" } | { k: "privacy" }
+  | { k: "editor"; date?: Date; query?: string; sheet?: string }
+  | { k: "pdf"; file: File }
+  | { k: "compare"; a: string; b: string }
+  | { k: "clash"; add: ParsedWorkbook; n: number; dates: Date[] }
+  | { k: "offer"; wb: ParsedWorkbook }
+  | { k: "ask"; title: string; text: string; yes: string; no: string; run: () => void };
+
+type Failure = Extract<ParseResult, { ok: false }>;
+
+export interface AppState {
+  t: Strings;
+  lang: Lang;
+  route: Route;
+  go: (r: Route, replace?: boolean) => void;
+  back: () => void;
+
+  cab: CabinetState;
+  /** In the file's own units; null while nothing is open. */
+  file: ParsedWorkbook | null;
+  /** The same, judged for the person and in the chosen units. */
+  view: ParsedWorkbook | null;
+  rows: Row[];
+  groups: Group[];
+  latest: Date | null;
+  demo: boolean;
+  people: Profile[];
+  person: string;
+  setPerson: (id: string) => void;
+
+  mode: RangeMode;
+  setMode: (m: RangeMode) => void;
+  /** Judged against personal targets rather than medical ranges. */
+  target: boolean;
+  units: UnitSystem;
+  setUnits: (u: UnitSystem) => void;
+  dark: boolean;
+  setDark: (d: boolean) => void;
+
+  /** Saves a changed workbook (in the file's units). */
+  commit: (next: ParsedWorkbook) => void;
+  /** Adds a newly read workbook to what is open. */
+  add: (wb: ParsedWorkbook, prefer?: "old" | "new") => void;
+  openFile: (f: File) => void;
+  pickFile: () => void;
+  reading: boolean;
+  failure: Failure | null;
+  clearFailure: () => void;
+  openExample: () => void;
+  startManual: () => void;
+  closeGuest: () => void;
+  /** The results on the screen as the first content of a new cabinet. */
+  docForNew: () => VaultDoc;
+
+  /** A recovery key that has to be saved before anything else. */
+  newKey: { login: string; code: string } | null;
+  showKey: (k: { login: string; code: string } | null) => void;
+
+  dialog: Dialog | null;
+  ask: (d: Dialog | null) => void;
+  toast: (text: string) => void;
+}
+
+const Ctx = createContext<AppState | null>(null);
+export function useApp(): AppState {
+  const c = useContext(Ctx);
+  if (!c) throw new Error("useApp outside <AppProvider>");
+  return c;
+}
+
+/** A display setting kept in this browser. */
+function useSetting<T extends string>(key: string, values: readonly T[], initial: () => T): [T, (v: T) => void] {
+  const [value, set] = useState<T>(() => {
+    try {
+      const saved = localStorage.getItem(key) as T;
+      if (values.includes(saved)) return saved;
+    } catch {
+      /* storage unavailable */
+    }
+    return initial();
+  });
+  return [
+    value,
+    (v) => {
+      set(v);
+      try {
+        localStorage.setItem(key, v);
+      } catch {
+        /* lasts for this visit */
+      }
+    },
+  ];
+}
+export function AppProvider({ children }: { children: (toastText: string | null) => ReactNode }) {
+  const { t, lang } = useI18n();
+  const router = useRouter();
+  const { go } = router;
+  const cab = useSyncExternalStore(cabinet.subscribe, () => cabinet.state);
+  const [guest, setGuest] = useState<{ wb: ParsedWorkbook; demo: boolean; typed: boolean } | null>(null);
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [mode, setMode] = useState<RangeMode>("standard");
+  const [units, setUnits] = useSetting<UnitSystem>("medical-portal:units", ["si", "us"], () => "si");
+  const [theme, setTheme] = useSetting("theme", ["light", "dark"] as const, () => (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
+  const [dialog, ask] = useState<Dialog | null>(null);
+  const [newKey, showKey] = useState<AppState["newKey"]>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [reading, setReading] = useState(false);
+  const [failure, setFailure] = useState<Failure | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
+
+  useEffect(() => void document.documentElement.classList.toggle("dark", theme === "dark"), [theme]);
+
+  const toast = useCallback((text: string) => setMessage(text), []);
+  useEffect(() => {
+    if (!message) return;
+    const timer = setTimeout(() => setMessage(null), 6000);
+    return () => clearTimeout(timer);
+  }, [message]);
+
+  // --- the cabinet's life in this page ---------------------------------------------
+  useEffect(() => {
+    void cabinet.start();
+    const look = () => document.visibilityState === "visible" && void cabinet.pull();
+    const online = () => void cabinet.push().then(() => cabinet.pull());
+    document.addEventListener("visibilitychange", look);
+    addEventListener("online", online);
+    return () => {
+      document.removeEventListener("visibilitychange", look);
+      removeEventListener("online", online);
+    };
+  }, []);
+  const merged = cab.status === "open" ? cab.merged : 0;
+  useEffect(() => {
+    if (merged > 0) toast(t.ui.sync.merged);
+  }, [merged, toast, t]);
+
+  const doc = cab.status === "open" ? cab.doc : null;
+  const people = useMemo(() => (doc ? profiles(doc) : []), [doc]);
+  const person = people.find((p) => p.id === chosen)?.id ?? people[0]?.id ?? "";
+
+  // Entering the cabinet with results on the screen: offer to keep them.
+  const wasOpen = useRef(false);
+  const guestRef = useRef(guest);
+  guestRef.current = guest;
+  const routeRef = useRef(router.route);
+  routeRef.current = router.route;
+  const open = cab.status === "open";
+  useEffect(() => {
+    if (open && !wasOpen.current) {
+      const g = guestRef.current;
+      setGuest(null);
+      // A new cabinet already starts with them (docForNew).
+      if (routeRef.current.at !== "create" && g && !g.demo && g.wb.data.some((s) => s.dates.length)) ask({ k: "offer", wb: g.wb });
+    }
+    if (!open && wasOpen.current) {
+      ask(null);
+      go({ at: cabinet.state.status === "ended" ? "cab" : "over" }, true);
+    }
+    wasOpen.current = open;
+  }, [open, go]);
+
+  const file = useMemo(() => (doc ? (person ? getWorkbook(doc, person) : null) : (guest?.wb ?? null)), [doc, person, guest]);
+  const view = useMemo(() => (file ? convertWorkbook(forPerson(file), units) : null), [file, units]);
+  const rows = useMemo(() => (view ? buildRows(view, mode) : []), [view, mode]);
+  const groups = useMemo(() => groupRows(rows), [rows]);
+  const latest = useMemo(() => rows.reduce<Date | null>((d, r) => (!d || r.latest.date > d ? r.latest.date : d), null), [rows]);
+
+  // --- leaving with something unsaved ------------------------------------------------
+  const atRisk = cab.status === "open" ? cab.sync !== "saved" && !cab.stay : !!guest?.typed;
+  useEffect(() => {
+    if (!atRisk) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    addEventListener("beforeunload", warn);
+    return () => removeEventListener("beforeunload", warn);
+  }, [atRisk]);
+
+  // --- changes -------------------------------------------------------------------------
+  const commit = useCallback(
+    (next: ParsedWorkbook, typed = true) => {
+      const s = cabinet.state;
+      if (s.status === "open") {
+        const list = profiles(s.doc);
+        const p = list.find((x) => x.id === person) ?? list[0] ?? { id: newPersonId(), name: t.ui.data.me };
+        cabinet.save(putWorkbook(s.doc, p.id, p.name, next));
+      } else setGuest((g) => ({ wb: next, demo: false, typed: typed || !!g?.typed }));
+    },
+    [person, t],
+  );
+  const base = guest?.demo ? null : file;
+  const hasResults = !!base?.data.some((s) => s.dates.length);
+  const total = (wb: ParsedWorkbook) => wb.data.reduce((n, s) => n + s.markers.reduce((k, m) => k + m.measurements.length, 0), 0);
+  const add = useCallback(
+    (wb: ParsedWorkbook, prefer?: "old" | "new") => {
+      ask(null);
+      if (!base || !hasResults) {
+        // An untouched empty profile keeps the sex and age already given for it.
+        commit(base ? { ...wb, person: { ...wb.person, ...base.person } } : wb, false);
+        toast(t.ui.add.added(total(wb)));
+        go({ at: "over" });
+        return;
+      }
+      const c = clashes(base, wb);
+      if (c.n && !prefer) return ask({ k: "clash", add: wb, ...c });
+      const next = combine(base, wb, prefer ?? "new");
+      const more = total(next) - total(base) + (prefer === "new" ? c.n : 0);
+      toast(more ? t.ui.add.added(more) : t.ui.add.nothing);
+      if (more) commit(next, false);
+      go({ at: "over" });
+    },
+    [base, hasResults, commit, toast, go, t],
+  );
+
+  const openFile = useCallback(
+    (f: File) => {
+      setFailure(null);
+      if (/\.pdf$/i.test(f.name)) return ask({ k: "pdf", file: f });
+      ask(null);
+      setReading(true);
+      void parseInBrowser(f).then((r) => {
+        setReading(false);
+        if (r.ok) add(r.workbook);
+        else setFailure(r);
+      });
+    },
+    [add],
+  );
+
+  const value: AppState = {
+    t, lang, ...router, cab, file, view, rows, groups, latest, demo: !!guest?.demo && !open, people, person, setPerson: setChosen,
+    mode, setMode, target: mode === "biohacker", units, setUnits, dark: theme === "dark", setDark: (d) => setTheme(d ? "dark" : "light"),
+    commit, add, openFile, pickFile: () => picker.current?.click(), reading, failure, clearFailure: () => setFailure(null),
+    openExample: () => void import("../data/example").then((m) => {
+      setGuest({ wb: m.exampleWorkbook(lang), demo: true, typed: false });
+      go({ at: "over" });
+    }),
+    startManual: () => {
+      if (!base) commit(emptyWorkbook(), false);
+      ask({ k: "editor" });
+    },
+    closeGuest: () => {
+      setGuest(null);
+      go({ at: "over" });
+    },
+    docForNew: () => (guest && !guest.demo ? putWorkbook(emptyDoc(), newPersonId(), t.ui.data.me, guest.wb) : emptyDoc()),
+    newKey, showKey, dialog, ask, toast,
+  };
+  return (
+    <Ctx.Provider value={value}>
+      {children(message)}
+      <input ref={picker} type="file" accept=".xlsx,.xls,.xlsm,.csv,.numbers,.pdf" hidden aria-label={t.ui.start.open}
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = "";
+          if (f) openFile(f);
+        }} />
+    </Ctx.Provider>
+  );
+}

@@ -45,3 +45,9 @@ export function parseDateText(text: string): Date | null {
   if (m) return localDate(Number(m[3]), Number(m[2]), Number(m[1]));
   return null;
 }
+
+/** Digits after the decimal separator in a cell's text ("1.018" → 3, "5,62" → 2). */
+export function decimalsOf(text: string): number {
+  const m = /[.,](\d+)/.exec(text);
+  return m ? m[1].length : 0;
+}

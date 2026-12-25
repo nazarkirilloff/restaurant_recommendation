@@ -1,5 +1,5 @@
 import type { PdfText } from "../workers/pdf.worker";
-import PdfWorker from "../workers/pdf.worker?worker&inline";
+import PdfWorker from "../workers/pdf.worker?worker";
 import { LIMITS } from "./limits";
 import { readLabReport, type LabReport } from "./labReport";
 

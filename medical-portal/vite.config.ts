@@ -1,42 +1,38 @@
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { defineConfig, minifySync, type Plugin } from "vite";
-import react from "@vitejs/plugin-react";
-import { viteSingleFile } from "vite-plugin-singlefile";
 
 /**
- * Content-Security-Policy for the built single-file page. It is what makes
- * "nothing leaves your browser" enforced rather than promised: no network
- * connections of any kind (fetch/XHR/WebSocket/beacons), no external images,
- * scripts, styles, fonts, frames, forms or <base>. Scripts are allowed only by
- * hash, workers only as blob: (plus sw.js, the offline copy), and Trusted Types block DOM injection.
+ * Content-Security-Policy of the built page: only the site's own files run, and
+ * the page can talk only to its own server (connect-src 'self'; the one module
+ * that does is src/cabinet/api.ts, scripts/check-dist.mjs verifies that). No
+ * other scripts, images, frames, forms or <base>; inline script and style only
+ * by hash; Trusted Types block DOM injection.
  * (Top-level navigation can't be restricted by CSP; there is no code that does it.)
  */
-function csp(scriptHashes: string[]): string {
-  return [
+export const csp = (script: string[], style: string[]) =>
+  [
     "default-src 'none'",
-    `script-src ${scriptHashes.join(" ")}`,
-    "style-src 'unsafe-inline'", // React/Recharts style attributes and the inlined stylesheet
-    "img-src data: blob:",
-    "font-src data:",
-    "connect-src 'none'",
-    // blob: the page's own inlined workers; 'self': only sw.js (offline copy), see src/security/trustedTypes.ts
-    "worker-src blob: 'self'",
+    `script-src 'self' ${script.join(" ")}`,
+    `style-src 'self' ${style.join(" ")}`,
+    "img-src 'self' data:",
+    "font-src 'self'",
+    "connect-src 'self'",
+    "worker-src 'self'",
+    "manifest-src 'self'",
     "frame-src 'none'",
     "object-src 'none'",
     "media-src 'none'",
-    "manifest-src 'self'",
     "base-uri 'none'",
     "form-action 'none'",
     "require-trusted-types-for 'script'",
     "trusted-types default",
   ].join("; ");
-}
 
 /**
  * HTTP response headers for hosting the page (written to dist/_headers, the
- * format Netlify and Cloudflare Pages read; see README → Hosting for others).
+ * format Cloudflare and Netlify read).
  * The CSP repeats the meta tag and adds what only a header can do:
  * frame-ancestors (clickjacking). The rest close remaining browser side doors.
  */
@@ -51,8 +47,6 @@ export function securityHeaders(policy: string): Record<string, string> {
     "Strict-Transport-Security": "max-age=63072000; includeSubDomains",
     "Permissions-Policy":
       "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), midi=(), display-capture=(), clipboard-read=()",
-    // Results never leave the browser, but don't let caches keep stale builds around.
-    "Cache-Control": "no-cache",
   };
 }
 
@@ -103,75 +97,93 @@ function brandName(): Plugin {
   };
 }
 
-/** Licence notices of bundled libraries, kept in the file people receive. */
+/** Licence notices of bundled libraries, kept in the page people receive. */
 const NOTICES =
-  "<!-- Bundled software: React (MIT, Meta Platforms); Lucide icons (ISC); SheetJS CE (Apache-2.0, SheetJS LLC); " +
-  "pdf.js (Apache-2.0, Copyright Mozilla Foundation; modified: network code removed). " +
+  "<!-- Bundled software: Preact (MIT, Jason Miller); noble-hashes (MIT, Paul Miller); SheetJS CE (Apache-2.0, SheetJS LLC); " +
+  "pdf.js (Apache-2.0, Copyright Mozilla Foundation; modified: network code removed); fonts Golos Text and Mulish (SIL OFL 1.1). " +
   "Apache-2.0: https://www.apache.org/licenses/LICENSE-2.0 -->";
 
-/** After the single-file plugin has inlined everything, hash every inline script and add the CSP. */
-function contentSecurityPolicy(): Plugin {
+const sha = (text: string) => `'sha256-${createHash("sha256").update(text).digest("base64")}'`;
+
+/**
+ * Finishes the built page: stylesheet inlined (one round trip to the first
+ * paint), fonts and the first screen's code requested at once, CSP, hosting
+ * headers, and the list of files for the offline copy.
+ */
+function finish(): Plugin {
   let outDir = "dist";
   return {
-    name: "content-security-policy",
+    name: "finish-page",
     apply: "build",
     enforce: "post",
     configResolved(config) {
       outDir = config.build.outDir;
     },
-    writeBundle() {
+    writeBundle(_, bundle) {
       const file = join(outDir, "index.html");
-      // Minify what the bundler doesn't touch: the small inline head script and
-      // the markup (comments, indentation). Done before hashing, so the CSP
-      // hashes match the final bytes.
-      // Only the <head> is touched: the bundle's own code (in <body>) is already
-      // minified and contains "<script>" strings of its own.
-      // The HTML parser turns NUL into U+FFFD and CR into LF, which would change a
-      // script after it was hashed. The minifier may emit both raw inside string
-      // and template literals, where an escape means the same.
-      const raw = readFileSync(file, "utf8").replace(/\0/g, "\\x00").replace(/\r/g, "\\r");
-      const headEnd = raw.indexOf("</head>");
-      if (headEnd < 0) throw new Error("CSP: </head> not found");
-      const head = raw
-        .slice(0, headEnd)
-        .replace(/<script>([\s\S]*?)<\/script>/g, (_, code: string) => {
+      const names = Object.keys(bundle);
+      const fonts = names.filter((n) => /\/(golos-text|mulish)-.*\.woff2$/.test(n));
+      const preload = fonts.map((n) => `<link rel="preload" href="/${n}" as="font" type="font/woff2" crossorigin>`).join("");
+      let html = readFileSync(file, "utf8")
+        .replace(/<script>([\s\S]*?)<\/script>/, (_, code: string) => {
           const out = minifySync("inline.js", code);
           if (out.errors?.length) throw new Error(`minify inline script: ${out.errors[0].message}`);
           return `<script>${out.code.trim()}</script>`;
         })
         .replace(/<!--[\s\S]*?-->/g, "")
-        .replace(/>\s+</g, "><");
-      const html = head + raw.slice(headEnd);
-      const hashes = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map(
-        (m) => `'sha256-${createHash("sha256").update(m[1]).digest("base64")}'`,
-      );
-      if (hashes.length === 0) throw new Error("CSP: no inline scripts found");
-      const meta = `<meta http-equiv="Content-Security-Policy" content="${csp(hashes)}" />`;
+        .replace(/>\s+</g, "><")
+        .replace(/<link rel="stylesheet"[^>]*href="\/([^"]+)"[^>]*>/, (_, css: string) => {
+          const text = readFileSync(join(outDir, css), "utf8").trim();
+          rmSync(join(outDir, css));
+          names.splice(names.indexOf(css), 1);
+          return `${preload}<style>${text}</style>`;
+        });
+      const styles = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => sha(m[1]));
+      const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => sha(m[1]));
+      if (styles.length !== 1 || scripts.length !== 1) throw new Error("the page must have one inline style and one inline script");
+      const policy = csp(scripts, styles);
       const charset = /<meta charset="UTF-8"\s*\/?>/i;
       if (!charset.test(html)) throw new Error("CSP: <meta charset> not found");
-      writeFileSync(file, html.replace(charset, (m) => `${m}${meta}${NOTICES}`));
-      const headers = Object.entries(securityHeaders(csp(hashes)))
-        .map(([k, v]) => `  ${k}: ${v}`)
-        .join("\n");
-      writeFileSync(join(outDir, "_headers"), `# Generated by the build; scripts/check-headers.mjs verifies a deployment.\n/*\n${headers}\n`);
+      html = html.replace(charset, (m) => `${m}<meta http-equiv="Content-Security-Policy" content="${policy}">${NOTICES}`);
+      writeFileSync(file, html);
+
+      const rule = (path: string, h: Record<string, string>) => `${path}\n${Object.entries(h).map(([k, v]) => `  ${k}: ${v}`).join("\n")}\n`;
+      writeFileSync(
+        join(outDir, "_headers"),
+        `# Generated by the build; scripts/check-headers.mjs verifies a deployment.\n${rule("/*", securityHeaders(policy))}${rule("/assets/*", { "Cache-Control": "public, max-age=31536000, immutable" })}`,
+      );
+
+      // Kept on the first visit: everything but the file readers, which are kept when first used.
+      const heavy = /(parse|pdf)[.\w-]*\.js$/;
+      const list = ["/", "/icon.svg", ...names.filter((n) => n.startsWith("assets/") && !heavy.test(n)).map((n) => `/${n}`).sort()];
+      const sw = readFileSync(join(outDir, "sw.js"), "utf8")
+        .replace("/* files */ []", JSON.stringify(list))
+        .replace("/* version */", createHash("sha256").update(html).digest("hex").slice(0, 12));
+      writeFileSync(join(outDir, "sw.js"), sw);
     },
   };
 }
 
 export default defineConfig({
-  plugins: [brandName(), withoutNetworkCode(), react(), viteSingleFile(), contentSecurityPolicy()],
-  worker: { plugins: () => [withoutNetworkCode()] },
+  plugins: [brandName(), withoutNetworkCode(), finish()],
+  // The code is written for React; Preact runs it with a third of the size.
+  resolve: {
+    alias: { "react-dom/client": "preact/compat/client", "react-dom": "preact/compat", "react/jsx-runtime": "preact/jsx-runtime", react: "preact/compat" },
+  },
+  worker: { plugins: () => [withoutNetworkCode()], format: "es" },
   server: {
     port: 5173,
     // Localhost only: never expose the dev server (and the project folder) to the network.
     host: "127.0.0.1",
     strictPort: true,
+    // The cabinet's server: `npm run server`.
+    proxy: { "/api": "http://127.0.0.1:8787" },
   },
   build: {
-    assetsInlineLimit: 100_000_000,
+    target: "es2022",
+    assetsInlineLimit: 0,
     cssCodeSplit: false,
-    // No <link rel="modulepreload"> exists in a single file; drop the fetch()-based polyfill.
-    modulePreload: false,
-    // (vite-plugin-singlefile turns code splitting off, so everything lands in one file.)
+    // The polyfill would use fetch(); browsers without modulepreload just load a little later.
+    modulePreload: { polyfill: false },
   },
 });

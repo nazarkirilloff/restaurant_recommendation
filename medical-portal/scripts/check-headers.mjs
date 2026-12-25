@@ -18,11 +18,11 @@ export function headerProblems(headers, html, { https = true } = {}) {
     "Content-Security-Policy",
     (v) =>
       /(^|;)\s*default-src 'none'/.test(v) &&
-      /(^|;)\s*connect-src 'none'/.test(v) &&
+      /(^|;)\s*connect-src 'self'(;|$)/.test(v) &&
       /(^|;)\s*frame-ancestors 'none'/.test(v) &&
       /(^|;)\s*require-trusted-types-for 'script'/.test(v) &&
       !/'unsafe-eval'|\*/.test(v),
-    "needs default-src/connect-src/frame-ancestors 'none' and Trusted Types",
+    "needs default-src/frame-ancestors 'none', connect-src 'self' and Trusted Types",
   );
   expect("X-Frame-Options", (v) => v.toUpperCase() === "DENY", "should be DENY");
   expect("Referrer-Policy", (v) => v === "no-referrer", "should be no-referrer");

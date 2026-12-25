@@ -96,6 +96,9 @@ export interface Profile {
   id: string;
   name: string;
 }
+/** Ids sort by the time they were made, so the first profile stays the first on every device. */
+export const newPersonId = (now = Date.now()) => now.toString(36).padStart(9, "0") + crypto.randomUUID().slice(0, 4);
+
 export const profiles = (doc: VaultDoc): Profile[] =>
   Object.entries(doc.people).flatMap(([id, p]) => (live(p) ? [{ id, name: p.name }] : [])).sort((a, b) => (a.id < b.id ? -1 : 1));
 
@@ -164,6 +167,13 @@ export function putWorkbook(doc: VaultDoc, id: string, name: string, wb: ParsedW
   return out;
 }
 
+/** Renames a person; their results stay as they are. */
+export function renameProfile(doc: VaultDoc, id: string, name: string): VaultDoc {
+  const wb = getWorkbook(doc, id);
+  return wb ? putWorkbook(doc, id, name, wb) : doc;
+}
+export const removeProfile = (doc: VaultDoc, id: string) => putWorkbook(doc, id, "", null);
+
 const day = (s: string) => {
   const [y, m, d] = s.split("-").map(Number);
   return new Date(y, m - 1, d);
@@ -213,9 +223,9 @@ export function getWorkbook(doc: VaultDoc, id: string): ParsedWorkbook | null {
 
 /**
  * A newly opened file added to what is already there: results of both are
- * kept; for the same test on the same day the new file wins.
+ * kept; for the same test on the same day `prefer` decides.
  */
-export function combine(old: ParsedWorkbook, add: ParsedWorkbook): ParsedWorkbook {
+export function combine(old: ParsedWorkbook, add: ParsedWorkbook, prefer: "old" | "new" = "new"): ParsedWorkbook {
   const data = old.data.map((s) => ({ ...s, markers: [...s.markers] }));
   for (const s of add.data) {
     let target = data.find((x) => x.name.trim().toLowerCase() === s.name.trim().toLowerCase());
@@ -229,7 +239,8 @@ export function combine(old: ParsedWorkbook, add: ParsedWorkbook): ParsedWorkboo
         return;
       }
       const o = target.markers[j];
-      const byDay = new Map([...o.measurements, ...m.measurements].map((x) => [isoDay(x.date), x]));
+      const both = prefer === "new" ? [...o.measurements, ...m.measurements] : [...m.measurements, ...o.measurements];
+      const byDay = new Map(both.map((x) => [isoDay(x.date), x]));
       const keepRange = o.standard.kind !== "none";
       target.markers[j] = {
         ...o,
@@ -251,4 +262,27 @@ export function combine(old: ParsedWorkbook, add: ParsedWorkbook): ParsedWorkboo
     events: [...events.values()].sort((a, b) => +a.date - +b.date),
     person: { ...add.person, ...old.person },
   };
+}
+
+const sameText = (a: string, b: string) => a.replace(/\s+/g, "").replace(",", ".") === b.replace(/\s+/g, "").replace(",", ".");
+
+/** Results that both have for the same test and day, with different values. */
+export function clashes(old: ParsedWorkbook, add: ParsedWorkbook): { n: number; dates: Date[] } {
+  const have = new Map<string, string>();
+  const each = (wb: ParsedWorkbook, f: (key: string, m: { date: Date; raw: string }) => void) => {
+    for (const s of wb.data) {
+      const ids = markerIds("", { ...s, name: s.name.trim().toLowerCase() });
+      s.markers.forEach((m, i) => m.measurements.forEach((x) => f(`${ids[i]}@${isoDay(x.date)}`, x)));
+    }
+  };
+  each(old, (k, x) => have.set(k, x.raw));
+  let n = 0;
+  const dates = new Map<number, Date>();
+  each(add, (k, x) => {
+    const mine = have.get(k);
+    if (mine === undefined || sameText(mine, x.raw)) return;
+    n++;
+    dates.set(+x.date, x.date);
+  });
+  return { n, dates: [...dates.values()].sort((a, b) => +a - +b) };
 }

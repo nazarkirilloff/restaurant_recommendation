@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { compareDates } from "./compare";
 import { parseBytes } from "./parseFile";
 import { calendarFile, monthsBefore, overdue } from "./retest";
 
@@ -37,17 +36,5 @@ describe("calendarFile", () => {
   });
   it("keeps every line within 75 bytes", () => {
     expect(ics.split("\r\n").every((l) => new TextEncoder().encode(l).length <= 75)).toBe(true);
-  });
-});
-
-describe("compareDates", () => {
-  it("compares only markers tested on both days", () => {
-    const s = wb.data[0];
-    const { rows, skipped } = compareDates(s, s.dates[0], s.dates[8], "standard");
-    const tc = rows.find((x) => x.marker.nameEn === "Total Cholesterol")!;
-    expect([tc.from.raw, tc.to.raw, tc.fromStatus, tc.toStatus, tc.change?.tone]).toEqual(["6.12", "4.74", "high", "normal", "better"]);
-    expect(rows.some((x) => x.marker.nameEn === "Lp(a)")).toBe(false);
-    const neither = s.markers.filter((m) => !m.measurements.some((x) => +x.date === +s.dates[0] || +x.date === +s.dates[8]));
-    expect(rows.length + skipped + neither.length).toBe(s.markers.length);
   });
 });

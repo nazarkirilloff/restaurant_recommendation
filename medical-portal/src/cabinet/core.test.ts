@@ -5,7 +5,7 @@ import { setResults } from "../lib/edit";
 import { parseBytes } from "../lib/parseFile";
 import type { ParsedWorkbook } from "../types";
 import * as C from "./crypto";
-import { combine, emptyDoc, getWorkbook, mergeDocs, profiles, putWorkbook, readDoc, sameDoc } from "./vaultDoc";
+import { clashes, combine, emptyDoc, getWorkbook, mergeDocs, newPersonId, profiles, putWorkbook, readDoc, removeProfile, renameProfile, sameDoc } from "./vaultDoc";
 
 const run: C.RunKdf = async ({ secret, salt, ...o }) => argon2id(secret, salt, o) as C.Bytes;
 beforeAll(() => {
@@ -113,6 +113,34 @@ describe("cabinet contents", () => {
     const both = combine(cut((d) => +d !== +last), cut((d) => +d === +last));
     expect(both).toEqual({ ...wb });
     expect(combine(wb, wb)).toEqual({ ...wb });
+  });
+
+  it("finds results that differ and takes the side that was chosen", () => {
+    const wb = sample("sample_lab_results.xlsx");
+    const s = wb.data[0];
+    const day = s.dates[s.dates.length - 1];
+    const i = s.markers.findIndex((m) => m.measurements.some((x) => +x.date === +day));
+    const other = setResults(wb, s.name, day, [{ marker: i, text: "9,99" }]);
+    const at = (w: ParsedWorkbook) => w.data[0].markers[i].measurements.find((x) => +x.date === +day)!.raw;
+    expect(clashes(wb, wb)).toEqual({ n: 0, dates: [] });
+    expect(clashes(wb, other)).toEqual({ n: 1, dates: [day] });
+    // "4,74" and "4.74" are the same result.
+    expect(clashes(wb, setResults(wb, s.name, day, [{ marker: i, text: at(wb).replace(".", ",") }])).n).toBe(0);
+    expect(at(combine(wb, other))).toBe("9,99");
+    expect(at(combine(wb, other, "old"))).toBe(at(wb));
+  });
+
+  it("renames and removes profiles, and keeps them in the order they were made", () => {
+    const wb = sample("sample_lab_results.xlsx");
+    const [me, mum] = [newPersonId(1_800_000_000_000), newPersonId(1_800_000_000_001)];
+    let doc = putWorkbook(putWorkbook(emptyDoc(), mum, "Мама", wb, 1), me, "Я", wb, 2);
+    expect(profiles(doc).map((p) => p.name)).toEqual(["Я", "Мама"]);
+    doc = renameProfile(doc, me, "Олена");
+    expect(profiles(doc).map((p) => p.name)).toEqual(["Олена", "Мама"]);
+    expect(plain(getWorkbook(doc, me))).toEqual(plain(wb));
+    doc = removeProfile(doc, me);
+    expect(profiles(doc).map((p) => p.name)).toEqual(["Мама"]);
+    expect(getWorkbook(doc, me)).toBeNull();
   });
 
   it("refuses a format it doesn't know", () => {
