@@ -22,6 +22,7 @@ export function PdfImport({ file, onClose }: { file: File; onClose: () => void }
   const [judged] = useState(() => forPerson(workbook));
   const [comma] = useState(() => commaOf(workbook));
   const [rows, setRows] = useState<ImportRow[] | null>(null);
+  const [skipped, setSkipped] = useState<string[]>([]);
   const [error, setError] = useState<PdfError | null>(null);
   const [day, setDay] = useState("");
   const [guessed, setGuessed] = useState(false);
@@ -32,6 +33,7 @@ export function PdfImport({ file, onClose }: { file: File; onClose: () => void }
       if (cancelled) return;
       if (!r.ok) return setError(r.error);
       setRows(matchRows(r.report.rows, workbook).map((match) => ({ match, target: match.target, value: match.value, use: match.value !== "" && match.issue !== "unitMismatch" })));
+      setSkipped(r.report.skipped);
       if (r.report.date) {
         setDay(isoDay(r.report.date));
         setGuessed(true);
@@ -74,6 +76,7 @@ export function PdfImport({ file, onClose }: { file: File; onClose: () => void }
             <label className="fd">{t.editor.date}<input className="in" type="date" required min="1900-01-01" max={today} value={day} onChange={(e) => { setDay(e.target.value); setGuessed(false); }} /></label>
             <p className="mu grow" role="status">{guessed ? t.pdf.dateGuess : day === "" ? t.pdf.dateMissing : date ? "" : t.editor.badDate}</p>
           </div>
+          {skipped.length > 0 && <div className="unr"><p>{t.pdf.skipped}</p><ul>{skipped.slice(0, 30).map((x, i) => <li key={i}>{x}</li>)}</ul></div>}
           <ul className="pdf">
             {rows.map((r, i) => {
               const { row } = r.match;

@@ -1,5 +1,6 @@
 import { MARKER_CATALOG, type CatalogEntry } from "../data/markerCatalog";
 import type { Marker, ParsedWorkbook } from "../types";
+import { doubtful } from "./comparable";
 import { sectionOf, type ReportRow, type Section } from "./labReport";
 import { parseReferenceRange, rangeUnit } from "./parseReferenceRange";
 import { parseValue } from "./parseValue";
@@ -77,6 +78,8 @@ export function valueFor(row: ReportRow, marker: Marker | null): Pick<MatchedRow
   const k = conversionFactor(row.unit, to, marker.nameEn);
   if (k === null) return { value: row.value, issue: "unitMismatch" };
   if (Math.abs(k - 1) < 1e-9) return { value: row.value, issue: null };
+  // 6500 or 6.5? The person has to tell.
+  if (doubtful(row.value)) return { value: row.value, issue: "unitMismatch" };
   const text = String(Number((v.numeric * k).toPrecision(4)));
   return { value: v.kind === "operator" ? v.op + text : text, issue: "converted" };
 }

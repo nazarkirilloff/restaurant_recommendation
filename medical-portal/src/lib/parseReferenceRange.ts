@@ -1,5 +1,5 @@
 import type { ReferenceRange } from "../types";
-import { toNumber } from "./parseValue";
+import { restorePower, toNumber } from "./parseValue";
 
 const NUM = String.raw`[+-]?\d+(?:[.,]\d+)?`;
 const OP_RE = new RegExp(String.raw`^(<=|>=|<|>|≤|≥)\s*(${NUM})\s*(.*)$`);
@@ -37,13 +37,23 @@ function splitNotes(raw: string): { body: string; note?: string } {
   return { body, note: notes.length ? notes.join("; ") : undefined };
 }
 
+const GROUP_WORD = String.raw`(?:men|man|males?|women|woman|females?|чол(?:овіки|овіків|\.)?|жін(?:ки|ок|\.)?|дорослі|adults?|діти|children)`;
+/** "Negative (<0.9)", "не виявлено < 20 IU/mL": the limit below which the answer is that word. */
+const WORD_LIMIT = /^((?:negativ|негатив|не виявл|not detected|non-?reactive|не ?реактивн)[^\d<>≤≥(]*?)\s*[:(–-]?\s*((?:[<≤]=?|до\s|менше\s|up to\s|0(?:[.,]0+)?\s*[-–—])\s*\d+(?:[.,]\d+)?(?![\d:])[^()]*)\)?$/iu;
+/** These words say what is wrong, not what is normal: "> 1.1 positive". */
+const WRONG = /^\s*(?:(?:weakly|слабо)\s?)?(?:positiv|позитив|reactive|реактивн|borderline|gr[ae]y|elevated|(?:high|low)\s*$|підвищ|висок|низьк|знижен|межов|сумнівн|deficien|insufficien|дефіцит|недостатн)[^\d]*$/iu;
+/** A power without its superscript: "<10⁴ КУО/мл" as "<104 КУО/мл". */
+const LOST_CULTURE = /^\D*10[2-8]\s*(?:КУО|КОЕ|CFU)/iu;
+
 /** The same range written in the way the patterns below expect. */
 function tidy(raw: string): { body: string; note?: string } {
-  let { body, note } = splitNotes(raw.replace(/\u2212/g, "-"));
+  const limit = WORD_LIMIT.exec(raw);
+  let { body, note } = splitNotes(restorePower(limit ? `${limit[2]} (${limit[1].trim()})` : raw).replace(/\u2212/g, "-"));
   // "(3.9–5.6)": the brackets are around the range itself.
   if (!body && note) [body, note] = [note, undefined];
   // "Adults: 3.9–5.6", "> 18 years: 0.4–4.0": who or what the range is for.
-  const label = /^([^:]*\p{L}[^:]*):\s*(?=[\d<>≤≥]|до\s|від\s)(.+)$/u.exec(body);
+  // Not "до 1:80", a titre.
+  const label = /^([^:]*\p{L}[^:]*)(?:(?<!\d):|:(?=\s))\s*(?=[\d<>≤≥]|до\s|від\s)(.+)$/u.exec(body) ?? new RegExp(String.raw`^(${GROUP_WORD})\s+(?=[\d<>≤≥]|до\s|від\s)(.+)$`, "iu").exec(body);
   if (label) [body, note] = [label[2], [label[1].trim(), note].filter(Boolean).join("; ")];
   body = body
     .replace(/^\[([^[\]]*)\]/, "$1")
@@ -56,12 +66,13 @@ function tidy(raw: string): { body: string; note?: string } {
   return { body, note };
 }
 
-const POWER = /(?:x|×|х)?\s*10(?:[\^*]\d{1,2}|[⁰¹²³⁴-⁹]+)|1[.,]73\s*(?:m|м)(?:2|²)|\/\s*100(?=\s*\p{L})|\/\s*24(?=\s*\p{L})|(?<=\p{L})[2²³]/giu;
-const WORDS = /^(?:(.*?)[-–—:,\s]+)?((?:negativ|негатив|не виявл|not detected|normal|норма|optimal|оптимал|desirabl|бажан|acceptabl|рекоменд|borderline|elevated|підвищ)\p{L}*(?:\s+\p{L}+)*)$/iu;
+const POWER = /(?:x|×|х)?\s*10(?:[\^*]\d{1,2}|[⁰¹²³⁴-⁹]+)|1[.,]73\s*(?:кв\.?\s*)?(?:(?:m|м)(?:2|²)?)?|\/\s*100(?=\s*\p{L})|\/\s*24(?=\s*\p{L})|(?<=\p{L})[2²³]/giu;
+const WORDS = /^(?:(.*?)[-–—:,\s]+)?((?:negativ|негатив|не виявл|not detected|normal|норма|optimal|оптимал|desirabl|бажан|acceptabl|рекоменд|positiv|позитив|borderline|elevated|підвищ|deficien|дефіцит)\p{L}*(?:\s+\p{L}+)*)$/iu;
+const FOR_WHOM = new RegExp(String.raw`^(.*?)\s*(?<!\p{L})((?:for\s+|для\s+)?${GROUP_WORD})$`, "iu");
 /** What stands after the numbers: a unit, a word about them, or something that makes the whole range unsafe to use. */
 function after(text: string): { unit?: string; word?: string } | null {
   const tail = text.trim();
-  const word = WORDS.exec(tail);
+  const word = WORDS.exec(tail) ?? FOR_WHOM.exec(tail);
   if (word) {
     const before = after(word[1] ?? "");
     return before && { unit: before.unit, word: word[2] };
@@ -88,8 +99,10 @@ export function parseReferenceRange(input: unknown): ReferenceRange {
   const { body } = split;
   let { note } = split;
 
+  const unclear = (): ReferenceRange => ({ kind: "none", note, raw, unclear: true });
   if (/constant/i.test(body)) return { kind: "constant", note, raw };
 
+  if (LOST_CULTURE.test(body)) return unclear();
   let m = OP_RE.exec(wordsToSymbols(body));
   if (m) {
     const value = toNumber(m[2]);
@@ -97,8 +110,9 @@ export function parseReferenceRange(input: unknown): ReferenceRange {
     const high = big && { grouped: { high: big } };
     const low = big && { grouped: { low: big } };
     const rest = after(m[3]);
-    if (!rest) return { kind: "none", note, raw, unclear: true };
+    if (!rest) return unclear();
     const { unit } = rest;
+    if ([note, rest.word].some((x) => x && WRONG.test(x))) return unclear();
     note = [note, rest.word].filter(Boolean).join("; ") || undefined;
     switch (m[1]) {
       case "<":
@@ -116,8 +130,9 @@ export function parseReferenceRange(input: unknown): ReferenceRange {
   m = BETWEEN_RE.exec(wordsToSymbols(body));
   if (m) {
     const rest = after(m[3]);
-    if (!rest) return { kind: "none", note, raw, unclear: true };
+    if (!rest) return unclear();
     const { unit } = rest;
+    if ([note, rest.word].some((x) => x && WRONG.test(x))) return unclear();
     note = [note, rest.word].filter(Boolean).join("; ") || undefined;
     let low = toNumber(m[1]);
     let high = toNumber(m[2]);
@@ -129,6 +144,8 @@ export function parseReferenceRange(input: unknown): ReferenceRange {
     return { kind: "between", low, high, unit, note, raw };
   }
 
+  // "Титр <1:80", "Positive (> 1.1)": more than a word, but not something results can be compared with.
+  if (/\d\s*:\s*\d/.test(body) || (note && /\d/.test(note) && WRONG.test(body))) return unclear();
   return { kind: "qualitative", expected: body || raw, note, raw };
 }
 

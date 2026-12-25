@@ -2,14 +2,27 @@ import type { CellValue } from "../types";
 
 const NUM = String.raw`[+-]?\d+(?:[.,]\d+)?`;
 // The unit may follow: ">90 mL/min". Not "<1:100".
-const OPERATOR_RE = new RegExp(String.raw`^(<=|>=|<|>|≤|≥)\s*(${NUM})(?:\s*(?=[^\d()]*[\p{L}%])[^\d():;]+)?$`, "u");
+const OPERATOR_RE = new RegExp(String.raw`^(<=|>=|<|>|≤|≥)\s*(${NUM})(?:\s*(?:(?=[^\d()]*[\p{L}%])[^\d():;]+|×10(?:\^\d{1,2}|[⁰¹²³⁴-⁹]+)\/[^\d()]+))?$`, "u");
 // The laboratory's own mark beside a number: "7*", "7 ↑", "88 (H)".
 export const MARK_AFTER_UNIT = /(?<=[\p{L}%])\s*(?:\*+|[↑↓▲▼]+|\s[HLНВ]{1,2}|\((?:[HLНВ]{1,2}|\*+|[↑↓]+)\))$/u;
 const MARK_RE = new RegExp(String.raw`^((?:[<>≤≥]=?\s*)?${NUM})\s*(?:\*+|[↑↓▲▼]+|\((?:[HLНВ]{1,2}|\*+|[↑↓]+)\))$`, "u");
 const NUMBER_RE = new RegExp(String.raw`^(${NUM})$`);
 // A number followed only by a unit, e.g. "5.2 mmol/L". Anything with digits or
 // brackets after the number ("2–3 per HPF", "0.5 mmol/L (+)") stays qualitative.
-const NUMBER_WITH_UNIT_RE = new RegExp(String.raw`^(${NUM})\s*([^\d()]+)$`);
+const NUMBER_WITH_UNIT_RE = new RegExp(String.raw`^(${NUM})\s*([^\d()]+|×10(?:\^\d{1,2}|[⁰¹²³⁴-⁹]+)\/[^\d()]+)$`);
+
+// "10⁹/л" whose superscript was formatting only and got lost: "109/л", "x10E9/L".
+const LOST = String.raw`(?:[x×х*]\s*)?10\s?(?:3|6|9|12)(?=\s*\/\s*(?:[µμumм]?[lл]|мкл|mm|мм)(?!\p{L}))`;
+const POWER_AFTER = new RegExp(String.raw`(?<=[\d%]\s)\s*${LOST}|(?<=\d\s?)[x×х*]\s?10\s?(?:3|6|9|12)(?=\s*\/)`, "giu");
+const POWER_ALONE = new RegExp(String.raw`^${LOST}`, "iu");
+const asPower = (s: string) => `10^${s.replace(/\s/g, "").replace(/^[x×х*]/i, "").slice(2)}`;
+/** Puts the power back into a unit, or into a unit that stands after a number. */
+export function restorePower(text: string, unitOnly = false): string {
+  const t = text.replace(/10e(?=\d{1,2}\s*\/)/gi, "10^");
+  return unitOnly ? t.replace(POWER_ALONE, asPower) : t.replace(POWER_AFTER, asPower);
+}
+/** "250 109/л", "250 10^9/L" → "250 ×10^9/L": the unit no longer runs into the number. */
+export const apart = (text: string) => restorePower(text).replace(/^((?:[<>≤≥]=?\s*)?[+-]?\d+(?:[.,]\d+)?)\s*(?:[x×х*]\s?)?(?=10(?:\^\d|[⁰¹²³⁴-⁹]))/iu, "$1 ×");
 
 // Placeholders labs and people use for "not measured".
 const NOT_DONE = /^(?:-+|—|–|n\/?a|не проводилось|не досліджувалось|не визначалось)$/i;
@@ -38,7 +51,7 @@ export function parseValue(cell: unknown): CellValue {
   const text = String(cell).replace(/\s+/g, " ").trim();
   if (text === "" || NOT_DONE.test(text)) return { kind: "empty" };
 
-  const plain = text
+  const plain = apart(text)
     .replace(/\u2212/g, "-")
     .replace(/^(?:[↑↓▲▼]|\*+)\s*(?=[<>≤≥\d])/, "")
     .replace(MARK_RE, "$1")

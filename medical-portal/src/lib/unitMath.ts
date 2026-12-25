@@ -1,5 +1,6 @@
 // Can a value in one unit be expressed in another? Used when a lab PDF reports
 // a marker in a different unit than the user's file.
+import { restorePower } from "./parseValue";
 import { molarFactor } from "./units";
 
 interface Unit {
@@ -22,7 +23,7 @@ const TO_LATIN = new Map(CYRILLIC);
 
 /** One spelling per unit: "мкмоль/л" → "umol/l", "×10⁹/L" → "x10^9/l". */
 function latin(unit: string): string {
-  return unit
+  return restorePower(unit.trim(), true)
     .toLowerCase()
     .replace(/[\s.()]/g, "")
     .replace(/[µμ]/g, "u")
@@ -33,7 +34,7 @@ function latin(unit: string): string {
     .replace(/^t\/l$/, "10^12/l")
     // Several spellings of units that aren't computed with, but have to be recognised as the same.
     .replace(/(?<=\/)хв$|(?<=\/)хв(?=\/)/g, "min")
-    .replace(/(ml\/min)(?:\/1[,]?73(?:m|м)\^?2)$/, "$1")
+    .replace(/(ml\/min)(?:\/1[,]?73(?:кв)?(?:m|м)?\^?2?)$/, "$1")
     .replace(/^с(?:ек)?$|^sec$/, "s")
     .replace(/(?<=\/)(?:hr|hour|годину?)$/, "h")
     .replace(/^(?:per|в|\/)?(?:hpf|п\/з|полі?езору|поліз?ору)$/, "/hpf")

@@ -80,12 +80,17 @@ function norm(text: string): string {
     .trim();
 }
 
-const NEGATIVE = /^(?:negative|not detected|absent|abs|none|neg|nil|not found|no|non reactive|не (?:виявлен|знайден|визначен)(?:о|ий|а|і)|не (?:виявля|визнача)(?:є|ю)ться|негативн(?:ий|а|е|і|о)|від ємн(?:ий|а|е|і|о)|відсутн(?:ій|я|є|і|ьо)|немає)(?: результат)?$/;
-const POSITIVE = /^(?:positive|pos|detected|found|present|reactive|weakly positive|[+]+|(?:виявлен|знайден)(?:о|ий|а|і)|(?:слабо ?)?позитивн(?:ий|а|е|і|о)|присутн(?:ій|я|є|і))$/;
+const NEGATIVE = /^(?:negative|not detected|absent|abs|none|neg|nil|not found|no|non reactive|not reactive|undetected|undetectable|(?:none|not) seen|no growth|рост[уі] не виявлено|не ?реактивн(?:ий|а|е|і|о)|не (?:виявлен|знайден)(?:о|ий|а|і)|не виявл|не (?:виявля|визнача)(?:є|ю)ться|негатив|негативн(?:ий|а|е|і|о)|від ємн(?:ий|а|е|і|о)|відсутн(?:ій|я|є|і|ьо)|немає)(?: результат)?$/;
+const POSITIVE = /^(?:positive|pos|detected|found|present|reactive|weakly positive|\d ?[+]+|[+]+|(?:виявлен|знайден)(?:о|ий|а|і)|(?:слабо ?)?позитивн(?:ий|а|е|і|о)|присутн(?:ій|я|є|і))$/;
 const NORMAL_WORDS = ["normal", "norm", "within range", "within normal limits", "норма", "в нормі", "у нормі"];
 
 /** "Negative (0.2)" → "negative": the laboratory's number beside the word. */
-const word = (text: string) => norm(text.replace(/\([^()]*\)/g, " ")).replace(/(?<=\p{L})[\s\d]+$/u, "") || norm(text);
+const word = (text: string) => (/^\s*\(?\s*[-–−]\s*\)?\s*$/.test(text) ? "negative" : norm(text.replace(/\([^()]*\)/g, " ")).replace(/(?<=\p{L})[\s\d]+$/u, "") || norm(text));
+/** The answer of a test that was done: not "немає" or "none", which people also write when it wasn't. */
+const NOTHING_FOUND = /^(?:negative|neg|not detected|not found|undetected|undetectable|не (?:виявлен|знайден)(?:о|ий|а|і)|не виявл|не виявля(?:є|ю)ться|негатив|негативн(?:ий|а|е|і|о))(?: результат)?$/;
+const ABSENT = /^(?:absent|abs|відсутн(?:ій|я|є|і|ьо))$/;
+/** Not measured, or too little to measure: the text doesn't tell. */
+const NOBODY_KNOWS = /^(?:не визначен(?:о|ий|а|і)|n ?d|в роботі|pending|скасовано|cancelled)$/;
 export const isPositive = (text: string) => POSITIVE.test(word(text));
 export const isNegative = (text: string) => NEGATIVE.test(word(text));
 export const isNormal = (text: string) => NORMAL_WORDS.includes(word(text));
@@ -111,12 +116,15 @@ const canon = (text: string) => {
   return SAME.find(([re]) => re.test(w))?.[1] ?? w;
 };
 
+const LIST = /\s+(?:to|до|or|або)\s+|\s+[-–—]\s+|\s*[–—/,;]\s*/;
 /** Does a qualitative result agree with the expected qualitative reference? */
 export function matchesExpected(valueText: string, expectedText: string): boolean {
   const v = canon(valueText);
   const e = canon(expectedText);
   if (!v || !e) return false;
   if (v === e || isNormal(valueText)) return true;
+  // Nothing at all where a little is allowed: "не виявлено" beside "поодинокі".
+  if (isNegative(valueText) && expectedText.split(LIST).some((x) => isNegative(x) || /^(?:single|trace)$/.test(canon(x)) || /^(?:незначн|мало|small|occasional|rare)/.test(word(x)))) return true;
   if (isNegative(expectedText)) return isNegative(valueText);
   if (isPositive(expectedText)) return isPositive(valueText);
 
@@ -124,7 +132,7 @@ export function matchesExpected(valueText: string, expectedText: string): boolea
   const parts = expectedText
     .toLowerCase()
     .replace(/^\s*(?:від|from)\s+/, "")
-    .split(/\s+(?:to|до|or|або)\s+|\s+[-–—]\s+|\s*[–—/,;]\s*/)
+    .split(LIST)
     .map(canon);
   const mine = shade(v);
   const shades = parts.map(shade);
@@ -143,11 +151,15 @@ export function flagStatus(value: CellValue, range: ReferenceRange): Status {
 
   if (range.kind === "qualitative") {
     if (value.kind === "qualitative") {
-      return matchesExpected(value.text, range.expected) ? "match" : "mismatch";
+      if (matchesExpected(value.text, range.expected)) return "match";
+      // Titres and words that say nothing can't be told from an unexpected answer.
+      // "0–1" beside "absent": there may be none.
+      return /^\s*0\s*[-–—]\s*\d|\d\s*:\s*\d/.test(value.text) || /\d/.test(range.expected) || NOBODY_KNOWS.test(word(value.text)) ? "unknown" : "mismatch";
     }
     // A number against "Negative"/"Not detected": zero is the only agreeing value.
     if (isNegative(range.expected) && value.kind === "number") {
-      return value.numeric === 0 ? "match" : "mismatch";
+      // An index of 0.2 is how some laboratories write "negative".
+      return value.numeric === 0 ? "match" : value.numeric < 1 ? "unknown" : "mismatch";
     }
     return "unknown";
   }
@@ -161,8 +173,8 @@ export function flagStatus(value: CellValue, range: ReferenceRange): Status {
 
   if (value.kind === "qualitative") {
     if (isNormal(value.text)) return "normal";
-    // "Not detected" where anything below a limit is fine.
-    if (isNegative(value.text) && n.lo <= 0) return "normal";
+    // "Not detected" where anything below a limit is fine; "absent" for a count that starts at 0.
+    if (n.lo <= 0 && (NOTHING_FOUND.test(word(value.text)) || (n.lo === 0 && ABSENT.test(word(value.text))))) return "normal";
   }
 
   const v = valueInterval(value);

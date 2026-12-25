@@ -23,6 +23,9 @@ const YEARS = String.raw`(?:\s*(?:y(?:ears?|rs?)?|рок(?:и|ів)|р\.?))`;
 export function groupOf(note: string | undefined): Group {
   if (!note) return {};
   const g: Group = {};
+  // "F: 120–150". In a longer text a single Latin letter may be anything.
+  const letter = /^\s*([FMМ])\s*$/.exec(note)?.[1];
+  if (letter) return { sex: letter === "F" ? "female" : "male" };
   const sex = FEMALE.exec(note) ?? MALE.exec(note);
   if (FEMALE.test(note) !== MALE.test(note)) g.sex = FEMALE.test(note) ? "female" : "male";
   // Ages count only right after the sex or with a word for years, so that
@@ -49,12 +52,14 @@ export function groupOf(note: string | undefined): Group {
   return g;
 }
 
+/** "чоловіки 130–170, жінки 120–150" */
+const GROUP_FIRST = /^(?:men|women|males?|females?|[FMМЖЧ]|чол\p{L}*\.?|жін\p{L}*\.?)\s+(?:[\d<>≤≥]|до\s|від\s)/iu;
 /** ";" always; "," "/" or a space only between "… (men)" and the next range, or before "women: …". */
 function separates(text: string, i: number): boolean {
   if (text[i] === ";") return true;
   if (!/[,/ ]/.test(text[i])) return false;
   const next = text.slice(i + 1).trimStart();
-  return (/\)\s*$/.test(text.slice(0, i)) && /^[\d<>≤≥]/.test(next)) || (text[i] !== " " && /^\p{L}[^:;,/]*:\s*[\d<>≤≥]/u.test(next));
+  return (/\)\s*$/.test(text.slice(0, i)) && /^(?:[\d<>≤≥]|(?:до|від|up to)\s)/i.test(next)) || (text[i] !== " " && (/^\p{L}[^:;,/]*:\s*(?:[\d<>≤≥]|до\s|від\s)/u.test(next) || GROUP_FIRST.test(next)));
 }
 
 /** Splits a cell into its alternatives; one element unless each names a group. */
@@ -103,6 +108,8 @@ export function forPerson(wb: ParsedWorkbook, given?: Date): ParsedWorkbook {
   const p = wb.person;
   const several = (source: string | undefined, today?: Date) => {
     const all = source ? alternatives(source).map((x) => parseReferenceRange(x)).filter((r) => applies(groupOf(r.note), p, today)) : [];
+    const unit = all.map((r) => ("unit" in r ? r.unit : undefined)).find(Boolean);
+    for (const r of all) if ("unit" in r && !r.unit && unit) r.unit = unit;
     return all.length > 1 ? all : undefined;
   };
   /** Calendar years in which the person was of the age the range is for. */

@@ -12,6 +12,8 @@ import type { Verdict } from "./rows";
 
 const NUMBER = /^([<>≤≥]?\s*[+-]?\d+)[.,](\d+)$/;
 export function showValue(raw: string, lang: Lang): string {
+  // Nobody could tell whether it is 1.234 or 1234: as it stands in the file.
+  if (/^[<>≤≥]?\s*[1-9]\d{0,2},\d{3}$/.test(raw.trim())) return raw;
   const m = NUMBER.exec(raw.trim());
   if (m) {
     // Results of formulas (1.66667) are shown with three decimals.

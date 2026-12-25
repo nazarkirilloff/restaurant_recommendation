@@ -5,7 +5,7 @@
 // What can't be brought together gets no verdict, never a guess.
 import type { CellValue, Marker, Measurement, ParsedWorkbook, ReferenceRange } from "../types";
 import { parseReferenceRange, rangeUnit } from "./parseReferenceRange";
-import { MARK_AFTER_UNIT, parseValue } from "./parseValue";
+import { apart, MARK_AFTER_UNIT, parseValue } from "./parseValue";
 import { conversionFactor, otherUnit, parseUnit } from "./unitMath";
 
 /** A unit the portal can compute with, so that a mismatch is a fact and not a spelling. */
@@ -22,7 +22,7 @@ export const four = (n: number) => Number(n.toPrecision(4));
 const WITH_UNIT = /^((?:<=|>=|[<>≤≥])?\s*[+-]?\d+(?:[.,]\d+)?)\s*([^\d\s()].*)$/;
 /** "0.9 mg/dL" → ["0.9", "mg/dL"]; null for anything without a unit: "5.6 high". */
 export function ownUnit(raw: string): [number: string, unit: string] | null {
-  const m = WITH_UNIT.exec(raw.trim().replace(MARK_AFTER_UNIT, ""));
+  const m = WITH_UNIT.exec(apart(raw.trim()).replace(MARK_AFTER_UNIT, ""));
   // Not "15-20 в п/з".
   if (!m || /^[-–—]/.test(m[2])) return null;
   return (knownUnit(m[2]) || /\p{L}\/\p{L}/u.test(m[2])) ? [m[1], m[2]] : null;
@@ -121,12 +121,19 @@ const COMMA = /(?<!\d)0,\d|\d,\d{1,2}(?!\d)/;
 /** "1.500–4.500" beside a result of 3000: here the dot separates thousands. */
 const DOTTED = /(?<![\d.,])[1-9]\d{0,2}\.\d{3}(?![\d.,])/;
 
+const countsCells = (unit: string | undefined) => {
+  const u = unit ? parseUnit(unit) : null;
+  return u?.dim === "cells" && u.k === 1e6;
+};
+
 function plainRange(r: ReferenceRange, comma: Comma, seen: number[]): ReferenceRange {
   const top = "high" in r ? r.high : "low" in r ? r.low : 0;
   if (seen.length && DOTTED.test(r.raw) && seen.every((n) => n > top * 50)) return { kind: "none", raw: r.raw, unit: rangeUnit(r), note: r.note, unclear: true };
   if (!("grouped" in r) || !r.grouped) return r;
   const { grouped, ...decimal } = r;
   const thousands = { ...decimal, ...grouped } as ReferenceRange;
+  // Nobody counts thousandths of a cell: "4,000–11,000 /µL".
+  if (countsCells(r.unit)) return thousands;
   // "1,005–1,030" or "1,500–4,500": the results themselves tell which one is meant. The two
   // readings are a thousand times apart, so a result near one of them is far from the other.
   if (r.kind === "between" && seen.length) {
@@ -135,18 +142,23 @@ function plainRange(r: ReferenceRange, comma: Comma, seen: number[]): ReferenceR
     if (near(grouped.low ?? r.low, grouped.high ?? r.high)) return thousands;
   }
   if (comma.ranges) return comma.ranges === "decimal" ? decimal : thousands;
-  return seen.length ? { kind: "none", raw: r.raw, unit: r.unit, note: r.note, unclear: true } : decimal;
+  return seen.length ? { kind: "none", raw: r.raw, unit: r.unit, note: r.note, unclear: true } : r;
 }
 
 /** "1,100" or "1,100 pg/mL": can be read in two ways. */
-const doubtful = (raw: string) => GROUP.test((ownUnit(raw)?.[0] ?? raw).trim());
+export const doubtful = (raw: string) => GROUP.test((ownUnit(raw)?.[0] ?? raw).trim());
 
 /** Null: nobody can tell which number it is. `range` is in the result's unit. */
 function plainValue(m: Measurement, comma: Comma, range?: ReferenceRange): Measurement | null {
   if (!doubtful(m.raw)) return m;
   const raw = m.raw.replace(",", "");
   const thousands: Measurement = { ...m, raw, value: parseValue(raw) };
+  if (countsCells(ownUnit(m.raw)?.[1] ?? (range && rangeUnit(range)))) return thousands;
+  // The range can be read in two ways itself.
+  if (range && "grouped" in range) return null;
   const usual = comma.results && (comma.results === "decimal" ? m : thousands);
+  // "1,025" beside "<1.030": the limit is written with three decimals itself.
+  if (range && range.kind !== "between" && /(?<!\d)\d\.\d{3}(?!\d)/.test(range.raw)) return m;
   if (range?.kind !== "between") return usual;
   // A range with two limits tells: "1,018" beside 1.005–1.030, "1,100" beside 200–900.
   const n = (x: Measurement) => ("numeric" in x.value ? x.value.numeric : NaN);
@@ -188,7 +200,7 @@ export function plainNumbers(wb: ParsedWorkbook, comma: Comma): ParsedWorkbook {
 export function comparableMarker(m: Marker, comma: Comma = { ranges: null, results: null }): Marker {
   const seen = m.measurements.flatMap((x) => (x.value.kind === "number" && !GROUP.test(x.raw) ? [x.value.numeric] : []));
   const fix = (r: ReferenceRange) => plainRange(r, comma, seen);
-  const standard = fix(m.standard);
+  let standard = fix(m.standard);
   let biohacker = fix(m.biohacker);
   const unit = rangeUnit(standard) ?? rangeUnit(biohacker) ?? m.measurements.map((x) => ownUnit(x.raw)?.[1]).filter(Boolean).at(-1);
 
@@ -199,10 +211,14 @@ export function comparableMarker(m: Marker, comma: Comma = { ranges: null, resul
   biohacker = toStandard(biohacker);
   const measurements = m.measurements.map((x) => {
     const own = ownUnit(x.raw)?.[1];
-    const plain = plainValue(x, comma, factorBetween(own, rangeUnit(standard), m.nameEn) === 1 ? standard : undefined);
-    return plain ? inUnit(plain, unit, m.nameEn) : { ...x, value: { kind: "qualitative" as const, text: x.raw } };
+    let plain = plainValue(x, comma, factorBetween(own, rangeUnit(standard), m.nameEn) === 1 ? standard : undefined);
+    // "45%" beside "0.40–0.50".
+    const share = own === "%" && !rangeUnit(standard) && "high" in standard && standard.high < 1.5 && standard.high !== 1;
+    if (plain && doubtful(plain.raw)) plain = { ...plain, raw: plain.raw.replace(",", ".") };
+    return plain && !share ? inUnit(plain, unit, m.nameEn) : { ...x, value: { kind: "qualitative" as const, text: x.raw } };
   });
   const options = m.options && { standard: m.options.standard?.map(fix), biohacker: m.options.biohacker?.map((r) => toStandard(fix(r))) };
+  if ("grouped" in standard) standard = { ...standard, grouped: undefined };
   const shown = standard.kind === "none" && !standard.unit && unit ? { ...standard, unit } : standard;
   if (shown === m.standard && biohacker === m.biohacker && !options && measurements.every((x, i) => x === m.measurements[i])) return m;
   return { ...m, standard: shown, biohacker, measurements, ...(options && { options }) };

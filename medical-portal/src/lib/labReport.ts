@@ -1,6 +1,8 @@
+import type { Marker, ParsedWorkbook } from "../types";
+import { commaOf, comparableMarker, doubtful } from "./comparable";
 import { parseDateText } from "./format";
 import { isNumericRange, parseReferenceRange } from "./parseReferenceRange";
-import { parseValue } from "./parseValue";
+import { parseValue, restorePower } from "./parseValue";
 import { parseUnit } from "./unitMath";
 
 // Turns the positioned text of a lab PDF into result rows. Laboratories lay
@@ -30,6 +32,8 @@ export interface ReportRow {
 
 export interface LabReport {
   rows: ReportRow[];
+  /** Lines that look like results but couldn't be read. */
+  skipped: string[];
   /** Best guess at the day the sample was taken. */
   date: Date | null;
 }
@@ -69,13 +73,18 @@ export function toLines(items: TextItem[]): Line[] {
 }
 
 const NUM = String.raw`\d+(?:[.,]\d+)?`;
-const FLAG = String.raw`(?:\s*(?:\*+|[↑↓▲▼]+|\((?:[HLНВ]{1,2}|\*+|[↑↓]+)\)|[HLНВ]{1,2}(?!\p{L})|\+(?=\s|$)))?`;
-const UNIT_START = String.raw`(?:%|[µμ]|[munpf]?(?:mol|g|IU|U)\/|mm\/|fL|pg|x?\s*10[\^*⁰-⁹¹²³]|×|[мнпф]?к?(?:моль|г|МО|Од|ОД)\/|мм\/|фл|пг|S\/CO)`;
+const FLAG = String.raw`(?:\s*(?:\*+|[↑↓▲▼]+|\((?:[HLНВ]{1,2}|\*+|[↑↓]+)\)|[HLНВ]{1,2}(?!\p{L})|(?:[Hh]igh|HIGH|[Ll]ow|LOW|[Вв]ище|[Нн]ижче)(?!\p{L})))?`;
+const FIELD = String.raw`(?:в|у|\/|per)?\s*(?:п\s?[./]\s?з\.?|полі\s+зору|hpf|lpf)`;
+const UNIT_START = String.raw`(?:%|${FIELD}(?!\p{L})|×|[µμ]|[munpf]?(?:mol|g|IU|U)\/|mm\/|fL|pg|x?\s*10[\^*⁰-⁹¹²³]|x?\s*10e\d|[мнпф]?к?(?:моль|г|МО|Од|ОД)\/|мм\/|фл|пг|S\/CO)`;
 const RANGE = String.raw`(?:[<>≤≥]=?\s*${NUM}|${NUM}\s*[-–—]\s*${NUM}|(?:до|від|up to|менше|більше|не більше|не менше)\s+${NUM}(?:\s+до\s+${NUM})?)`;
-const WORDS = String.raw`(?:не виявлен[оіаий]*|не знайден[оіаий]*|виявлен[оіаий]*|відсутн[ійяє]+|негативн[ийае]+|позитивн[ийае]+|сліди|прозор[аий]+|каламутн[аий]+|світло-жовт[аий]+|солом['’]?яно-жовт[аий]+|жовт[аий]+|поодинок[ійе]+|not detected|detected|negative|positive|trace|clear|cloudy|(?:light |pale )?yellow|normal|норма)`;
+const WORDS = String.raw`(?:не виявлен\p{L}*|не знайден\p{L}*|виявлен\p{L}*|відсутн\p{L}+|не ?реактивн\p{L}+|реактивн\p{L}+|(?:слабо\s?)?негативн\p{L}+|(?:слабо\s?)?позитивн\p{L}+|сумнівн\p{L}+|(?:незначна|невелика|помірна|значна|велика) кількість|немає|сліди|[1-4]\s?\+|\+{1,4}|прозор[аий]+|каламутн[аий]+|світло-жовт[аий]+|солом['’]?яно-жовт[аий]+|жовт[аий]+|поодинок[ійе]+|non-?reactive|not reactive|reactive|none(?: seen)?|not seen|no growth|few|moderate|many|not detected|detected|negative|positive|trace|clear|cloudy|(?:light |pale )?yellow|normal|норма)`;
 
-const VALUE_RE = new RegExp(String.raw`^(${NUM})${FLAG}$`);
-const VALUE_UNIT_RE = new RegExp(String.raw`^(${NUM})${FLAG}\s*(${UNIT_START}.*)$`, "i");
+const VALUE_RE = new RegExp(String.raw`^(${NUM})${FLAG}$`, "u");
+const VALUE_UNIT_RE = new RegExp(String.raw`^(${NUM})${FLAG}\s*(${UNIT_START}.*)$`, "iu");
+const LIMIT_UNIT_RE = new RegExp(String.raw`^([<>≤≥]=?\s*${NUM})${FLAG}\s*(${UNIT_START}\S*(?:\s*\/\s*\S+)?)$`, "iu");
+/** "10-15", "0-1 в п/з": a count, or a range. */
+const COUNT_RE = new RegExp(String.raw`^(\d+\s*[-–—]\s*\d+)\s*(${FIELD})?$`, "iu");
+const FIELD_RE = new RegExp(String.raw`^${FIELD}$`, "iu");
 const LIMIT_RE = new RegExp(String.raw`^[<>≤≥]=?\s*${NUM}$`);
 const RANGE_RE = new RegExp(String.raw`^\(?\s*(${RANGE})\s*\)?\s*(.*)$`, "i");
 const WORD_RE = new RegExp(String.raw`^${WORDS}$`, "iu");
@@ -100,11 +109,11 @@ export function sectionOf(text: string): Section {
 
 const looksLikeUnit = (text: string) => {
   const u = parseUnit(text);
-  return !!u && !u.dim.startsWith("=") ? true : new RegExp(`^${UNIT_START}`, "i").test(text);
+  return !!u && !u.dim.startsWith("=") ? true : new RegExp(`^${UNIT_START}`, "iu").test(text);
 };
 
 /** "1 250" → "1250" */
-const joined = (text: string) => text.replace(/(?<![\d.,\p{L}])([1-9]\d{0,2})((?: \d{3})+)(?![\d.,]*\d)/gu, (_, a: string, b: string) => a + b.replace(/ /g, ""));
+const joined = (text: string) => restorePower(restorePower(text, true)).replace(/(?<![\d.,\p{L}])([1-9]\d{0,2})((?: \d{3})+)(?![\d.,]*\d)/gu, (_, a: string, b: string) => a + b.replace(/ /g, ""));
 
 function readRow(given: string[]): Omit<ReportRow, "section"> | null {
   let cells = [given[0], ...given.slice(1).map(joined)];
@@ -127,6 +136,9 @@ function readRow(given: string[]): Omit<ReportRow, "section"> | null {
   let unit = "";
   let range = "";
   let limit = "";
+  /** The first "10-15" of the row, which may be a count of cells. */
+  let count = "";
+  let field = false;
   for (const c of cells.slice(1)) {
     let m: RegExpExecArray | null;
     if ((m = VALUE_RE.exec(c))) value ||= m[1];
@@ -136,26 +148,48 @@ function readRow(given: string[]): Omit<ReportRow, "section"> | null {
       const tail = new RegExp(String.raw`^(\S+(?:\s*\/\s*\S+)?)\s+\(?(${RANGE})\)?`, "i").exec(m[2]);
       unit ||= (tail ? tail[1] : m[2]).trim();
       if (tail) range ||= tail[2];
+    } else if ((m = LIMIT_UNIT_RE.exec(c)) && !limit && !value && !range) {
+      limit = m[1];
+      unit ||= m[2];
     } else if (LIMIT_RE.test(c)) {
       // "<5.0" is a result or a range; decided below by what else is in the row.
       if (!limit) limit = c;
       else range ||= c;
+    } else if (FIELD_RE.test(c)) {
+      field = true;
+      unit ||= c;
+    } else if (!value && !range && !limit && (m = COUNT_RE.exec(c))) {
+      range = count = m[1];
+      if (m[2]) {
+        field = true;
+        unit ||= m[2];
+      }
     } else if (WORD_RE.test(c)) {
-      if (!value) value = c;
+      if (!value && count && range === count) {
+        // "0-1 | в п/з | відсутні": the count was the result, the word is what is expected.
+        if (field) [value, range] = [count, c];
+        else missed = true;
+      } else if (!value && missed) range ||= c;
+      else if (!value) value = c;
       else range ||= c;
-    } else if ((m = RANGE_RE.exec(c))) {
+    } else if ((m = RANGE_RE.exec(c)) && !value && count && range === count) {
+      [value, range] = [count, m[1]];
+    } else if (m) {
       range ||= m[1];
       if (!unit && m[2] && looksLikeUnit(m[2])) unit = m[2];
     } else if (!unit && looksLikeUnit(c)) unit = c;
     else if (!value) missed = true;
   }
   if (limit) {
-    if (value) range ||= limit;
+    if (!value && count && range === count) {
+      if (field) [value, range] = [count, limit];
+      else missed = true;
+    } else if (value) range ||= limit;
     else if (!missed) value = limit;
     else range ||= limit;
   }
   // Shown without a value, for the person to fill in from the paper.
-  if (!value && missed && unit && range) return { name, value: "", unit, range: range.replace(/\s+/g, " ") };
+  if (!value && missed && range) return { name, value: "", unit, range: range.replace(/\s+/g, " ") };
   // A lone number after some text isn't enough: page totals, ages, codes…
   if (!value || (!unit && !range)) return null;
   if (parseValue(value).kind === "empty") return null;
@@ -185,9 +219,40 @@ function findDate(lines: Line[], today: Date): Date | null {
   return (best as { date: Date } | null)?.date ?? null;
 }
 
+/** A name and, beside it, a number or a word that results are written in. */
+function looksLikeResult(cells: string[]): boolean {
+  const name = cells[0];
+  if (cells.length < 2 || cells.length > 7 || (name.match(/\p{L}/gu) ?? []).length < 2 || name.length > 90 || NOT_A_MARKER.test(name)) return false;
+  const rest = cells.slice(1);
+  return rest.some((c) => WORD_RE.test(c) || /^[<>≤≥]?=?\s*\d/.test(c)) && !rest.some((c) => DATE_TEXT.test(c) || NOT_A_MARKER.test(c));
+}
+const DATE_TEXT = /\d{1,2}[./]\d{1,2}[./]\d{2,4}|\d{4}-\d\d-\d\d|\d{1,2}:\d\d/;
+
+/** "6,500" with "4,000 - 11,000" as 6500 and "4000 - 11000", where the report leaves no doubt. */
+function plainRows(rows: ReportRow[]): ReportRow[] {
+  const markers = rows.map((r): Marker => ({
+    nameEn: r.name, nameUa: "", category: "", standard: parseReferenceRange(rangeWithUnit(r.range, r.unit)), biohacker: { kind: "none", raw: "" },
+    measurements: r.value ? [{ date: new Date(0), raw: r.value, value: parseValue(r.value) }] : [],
+  }));
+  const comma = commaOf({ fileName: "", data: [{ name: "", markers, categories: [], dates: [] }], info: [], events: [], person: {} } satisfies ParsedWorkbook);
+  return rows.map((row, i) => {
+    if (!doubtful(row.value) && !/\d,\d{3}(?!\d)/.test(row.range)) return row;
+    const m = comparableMarker(markers[i], comma);
+    const read = m.measurements[0];
+    const std = m.standard;
+    const top = "high" in std ? std.high : "low" in std ? std.low : 0;
+    return {
+      ...row,
+      value: doubtful(row.value) && read && "numeric" in read.value ? read.raw : row.value,
+      range: top >= 1000 ? row.range.replace(/(\d),(?=\d{3}(?!\d))/g, "$1") : row.range,
+    };
+  });
+}
+
 /** Reads all pages of a report. */
 export function readLabReport(pages: TextItem[][], today = new Date()): LabReport {
   const rows: ReportRow[] = [];
+  const skipped: string[] = [];
   const all: Line[] = [];
   let section: Section = null;
   for (const page of pages) {
@@ -200,6 +265,7 @@ export function readLabReport(pages: TextItem[][], today = new Date()): LabRepor
         rows.push({ ...row, section });
         return;
       }
+      if (looksLikeResult(cells)) skipped.push(cells.join("  "));
       if (cells.length !== 1) return;
       // The rest of a name that wrapped onto its own line.
       const prev = lines[i - 1];
@@ -216,7 +282,7 @@ export function readLabReport(pages: TextItem[][], today = new Date()): LabRepor
       if (cells[0].length < 80) section = sectionOf(cells[0]) ?? section;
     });
   }
-  return { rows, date: findDate(all, today) };
+  return { rows: plainRows(rows), skipped, date: findDate(all, today) };
 }
 
 /** Range text for a new marker: "3,9 - 5,6" + "ммоль/л". */

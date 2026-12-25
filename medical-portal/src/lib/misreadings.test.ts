@@ -7,7 +7,9 @@ import { comparable } from "./comparable";
 import { isoDay } from "./dates";
 import { resultOn, setResults } from "./edit";
 import { comparePair, courses, history } from "./history";
+import { applyImport } from "./importRows";
 import { readLabReport, type TextItem } from "./labReport";
+import { matchRows } from "./matchMarker";
 import { parseBytes } from "./parseFile";
 import { forPerson } from "./person";
 import { buildRows, needsLook } from "./rows";
@@ -111,7 +113,7 @@ describe("PDF", () => {
   it("never takes the limit for the result", () => {
     expect(pdf(["D-димер", "1 250", "нг/мл", "< 500"])).toMatchObject({ value: "1250", range: "< 500" });
     expect(pdf(["АСТ", "88 (H)", "Од/л", "< 40"])).toMatchObject({ value: "88", range: "< 40" });
-    expect(pdf(["Anti-HCV", "сумнівно", "S/CO", "< 1.0"])).toMatchObject({ value: "", range: "< 1.0" });
+    expect(pdf(["Anti-HCV", "сумнівно", "S/CO", "< 1.0"])).toMatchObject({ value: "сумнівно", range: "< 1.0" });
     expect(pdf(["D-димер 1 250 нг/мл 0 - 500"])).toMatchObject({ value: "" });
     expect(pdf(["Феритин", "450", "нг/мл", "30 - 1 000"])).toMatchObject({ value: "450", range: "30 - 1000" });
   });
@@ -136,5 +138,63 @@ describe("history", () => {
     const next = setResults(workbook, "Blood", day, [{ marker: 0, text: "500", nth: 1 }]);
     expect(next.data[0].markers[0].measurements.map((x) => x.raw)).toEqual(["200", "300", "500"]);
     expect(comparePair(workbook, rowsOf(workbook), "standard", "2024-01-05", "2025-01-05")[0].b.m.raw).toBe("800");
+  });
+});
+
+describe("found by the third review", () => {
+  it.each([
+    // The superscript of 10⁹ is formatting only, and gets lost.
+    ["150-400 109/л", 500, "high"], ["4-9 x109/л", 12, "high"], ["150-400 103/µL", 500, "high"], ["150–400 10^9/л", "250 109/л", "ok"], ["150–400 10^9/L", "250 10^9/L", "ok"], ["<104 КУО/мл", 1000, "none"],
+    ["3.4-10.8 x10E3/uL", 12, "high"], [">59 mL/min/1.73", 40, "low"], ["4,000-11,000 /µL", "6,500", "ok"], ["4,000-11,000 /µL", "3,500", "low"],
+    // The limit of a negative answer.
+    ["Negative (<0.9)", 0.3, "ok"], ["Negative (<0.9)", 1.4, "found"], ["Негативний < 0.9", 0.3, "ok"], ["не виявлено (<15 МО/мл)", "<15", "ok"], ["негативний (0-0.9)", 0.3, "ok"], ["Negative (<0.9)", "positive", "found"],
+    // The limit of a positive one isn't what is normal.
+    [">1.1 positive", 3.5, "none"], ["≥1.1 (positive)", 3.5, "none"], ["Позитивний: >1.1", 3.5, "none"], ["<20 deficient", 15, "none"], [">90 (higher = better)", 95, "ok"],
+    // Titres.
+    ["до 1:80", "1:40", "none"], ["Титр <1:80", "<1:80", "none"], ["негативний (<1:80)", "1:40", "none"],
+    // Not done, or not found?
+    ["<3.0 mmol/L", "немає", "none"], ["<3.0 mmol/L", "не визначено", "none"], ["<3.0 mmol/L", "none", "none"], ["<3.0 mmol/L", "не виявлено", "ok"], ["Negative", "ND", "none"],
+    ["Negative", "не реактивний", "ok"], ["Negative", "No growth", "ok"], ["Negative", "(-)", "ok"], ["Negative", "2+", "odd"], ["Negative", 0.2, "none"],
+    ["поодинокі", "не виявлено", "ok"], ["відсутні або поодинокі", "не виявлено", "ok"], ["Negative/Not detected", "негативний", "ok"], ["відсутні", "0-1 в п/з", "none"], ["відсутні", "8-10 в п/з", "odd"],
+    ["<1.030", "1,025", "ok"], ["0.40-0.50", "45%", "none"], ["0-1", { t: "n", v: 0.02, z: "0%" }, "high"],
+  ] as [string, Cell, string][])("%s with %s: %s", (range, value, want) => expect(tone(range, value)).toBe(want));
+
+  it("sees whom a range is for without brackets", () => {
+    for (const range of ["130–170 г/л чоловіки", "чоловіки 130-170", "M: 130-170"]) {
+      expect(tone(range, 125, "Hemoglobin", { sex: "female" })).toBe("none");
+      expect(tone(range, 125, "Hemoglobin", { sex: "male" })).toBe("low");
+    }
+    for (const range of ["чоловіки 130-170, жінки 120-150", "130–170 (M); 120–150 (F)"]) expect(tone(range, 125, "Hemoglobin", { sex: "female" })).toBe("ok");
+    expect(tone("до 170 (чоловіки), до 150 (жінки)", 160, "X", { sex: "female" })).toBe("high");
+  });
+  it("uses the column of units also beside a note", () => {
+    const { workbook } = read([["Marker EN", "Units", "Reference", "2025-01-05"], ["Glucose (Fasting)", "mmol/L", "3.9–5.6 (fasting)", "95 mg/dL"], ["Hemoglobin", "g/L", "130–170 (men); 120–150 (women)", "14.5 g/dL"], ["PLT", "109/л", "150-400", 500]]);
+    expect(rowsOf(workbook, { sex: "male" }).map((r) => r.verdict.tone)).toEqual(["ok", "ok", "high"]);
+  });
+  it("reads American dates month first when a heading proves it", () => {
+    const days = (...heads: string[]) => read([["Marker EN", ...heads], ["ALT", ...heads.map((_, i) => 20 + i)]]).workbook.data[0].dates.map(isoDay);
+    expect(days("1/25/2025", "2/10/2025")).toEqual(["2025-01-25", "2025-02-10"]);
+    expect(days("25/01/2025", "10/02/2025")).toEqual(["2025-01-25", "2025-02-10"]);
+  });
+  it("leaves out dated columns without results, and gives a second table its own dates", () => {
+    const { workbook } = read([["Marker EN", "Reference", "2025-01-05", "Коментар 11.03.2025"], ["ALT", "<41", 90, "повторити"], ["Marker EN", "Reference", "2025-02-07"], ["AST", "<41", 30]]);
+    expect(workbook.data[0].markers.map((m) => [m.nameEn, m.measurements.map((x) => `${isoDay(x.date)} ${x.raw}`)])).toEqual([["ALT", ["2025-01-05 90"]], ["AST", ["2025-02-07 30"]]]);
+  });
+
+  const lines = (...rows: string[][]) => readLabReport([rows.flatMap((cells, y) => cells.map((text, i): TextItem => ({ text, x: i * 200, y: 10 + y * 20, w: Math.min(190, text.length * 5), h: 10 })))]);
+  it.each([
+    [["Феритин", "> 2000 нг/мл", "< 400"], "> 2000", "< 400"], [["CRP", "< 0.6 мг/л", "0 - 5"], "< 0.6", "0 - 5"], [["ТТГ", "> 100 мМО/л", "0.4 - 4.0"], "> 100", "0.4 - 4.0"],
+    [["Лейкоцити", "10-15", "в п/з", "0 - 5"], "10-15", "0 - 5"], [["Leukocytes", "10-15 /HPF", "<5"], "10-15", "<5"], [["Еритроцити", "0-1", "в п/з", "відсутні"], "0-1", "відсутні"],
+    [["Нітрити", "негативно", "негативно"], "негативно", "негативно"], [["Anti-HCV", "не реактивний", "негативний"], "не реактивний", "негативний"], [["Bacteria", "Few", "None seen"], "Few", "None seen"],
+    [["Тромбоцити", "500", "150 - 400 109/л"], "500", "150 - 400"], [["Тромбоцити", "250 109/л", "150 - 400"], "250", "150 - 400"], [["Білок", "1+", "г/л", "< 0.14"], "1+", "< 0.14"],
+    [["WBC", "6,500", "/µL", "4,000 - 11,000"], "6500", "4000 - 11000"], [["WBC", "12.4 High", "x10E3/uL", "3.4 - 10.8"], "12.4", "3.4 - 10.8"], [["Аналіз X", "3 - 5", "негативний"], "", "3 - 5"],
+  ])("PDF %j", (cells, value, range) => expect(lines(cells).rows[0]).toMatchObject({ value, range }));
+
+  it("converts what the report means, and lists lines it can't read", () => {
+    const wb = read([["Marker EN", "Reference", "2025-01-05"], ["WBC", "4–10 10^9/L", 6]]).workbook;
+    const report = lines(["WBC", "6,500", "/µL", "4,000 - 11,000"], ["Щось інше", "12", "незрозуміло"]);
+    const rows = matchRows(report.rows, wb).map((match) => ({ match, target: match.target, value: match.value, use: true }));
+    expect(applyImport(wb, rows, new Date(2025, 5, 1)).data[0].markers[0].measurements.at(-1)!.raw).toBe("6.5");
+    expect(report.skipped).toEqual(["Щось інше  12  незрозуміло"]);
   });
 });
