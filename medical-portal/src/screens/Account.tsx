@@ -2,8 +2,10 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useApp } from "../app/store";
 import { ApiError } from "../cabinet/api";
+import type { NewKey } from "../app/store";
 import { cabinet } from "../cabinet/browser";
 import { MAX_LOGIN, MIN_LOGIN, MIN_PASSWORD, normalLogin } from "../cabinet/crypto";
+import { noteKeySaved } from "../cabinet/vaultDoc";
 import { weakness } from "../cabinet/password";
 import { downloadFile } from "../lib/exportInBrowser";
 import type { Strings } from "../i18n/strings";
@@ -50,7 +52,7 @@ export function SignIn() {
   };
   return (
     <div className="acc">
-      <Head title={ended === null ? a.signTitle : a.ended}>{ended !== null && <p>{a.endedText}</p>}</Head>
+      <Head title={ended === null ? a.signTitle : a.ended}>{cab.status === "ended" && <p>{a.endedText}{cab.unsaved && ` ${a.endedUnsaved}`}</p>}</Head>
       <form className="card" onSubmit={submit}>
         <TroubleBox x={bad} />
         <Field label={a.login} value={login} onChange={setLogin} complete="username" maxLength={MAX_LOGIN} />
@@ -108,10 +110,27 @@ export function Create() {
 }
 
 /** Shown once: leaving needs a tick that the key is saved. */
-export function RecoveryKey({ login, code }: { login: string; code: string }) {
-  const { t, toast, showKey } = useApp();
+export function RecoveryKey({ login, code, use }: NewKey) {
+  const { t, toast, showKey, cab } = useApp();
   const a = t.ui.acc;
   const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [bad, setBad] = useState<Trouble | null>(null);
+  const done = () => {
+    cabinet.update((doc) => noteKeySaved(doc));
+    showKey(null);
+    if (use) toast(a.keyChanged);
+  };
+  const go = () => {
+    if (!use) return done();
+    setBusy(true);
+    setBad(null);
+    // Without an answer nobody knows which key works now, so both have to be kept.
+    use().then(done, (e) => {
+      setBusy(false);
+      setBad({ title: troubleOf(e, t).title, text: a.keyUnsure });
+    });
+  };
   const title = useRef<HTMLDivElement>(null);
   useEffect(() => {
     title.current?.querySelector("h1")?.focus();
@@ -121,16 +140,18 @@ export function RecoveryKey({ login, code }: { login: string; code: string }) {
   }, []);
   return (
     <div className="acc" ref={title}>
-      <Head title={a.keyTitle}><p>{a.keyLead}</p></Head>
+      <Head title={a.keyTitle}><p>{a.keyLead}{use && ` ${a.keyOldWorks}`}</p></Head>
       <section className="card">
         <p className="key" aria-label={a.keyLabel}>{code.split("-").map((x, i) => <span key={i}>{x}</span>)}</p>
         <div className="btns">
           <button type="button" className="bt b3" onClick={() => downloadFile(new File([a.keyFileText(login, code, location.origin)], a.keyFile, { type: "text/plain" }))}>{a.download}</button>
-          <button type="button" className="bt b2" onClick={() => void navigator.clipboard.writeText(code).then(() => toast(a.copied), () => {})}>{a.copy}</button>
+          <button type="button" className="bt b2" onClick={() => void navigator.clipboard.writeText(code).then(() => toast(a.copied), () => toast(a.copyFailed))}>{a.copy}</button>
         </div>
         <div className="trb"><b>{a.keyWarn}</b><p>{a.keyWarnText}</p></div>
         <Check label={a.keySaved} checked={saved} onChange={setSaved} />
-        <button type="button" className="bt b3" disabled={!saved} onClick={() => showKey(null)}>{a.keyGo}</button>
+        <TroubleBox x={bad} />
+        <button type="button" className="bt b3" disabled={!saved || busy} onClick={go}>{busy ? a.busySave : use ? a.keyUse : a.keyGo}</button>
+        {(use || cab.status !== "open") && <button type="button" className="ln" disabled={busy} onClick={() => showKey(null)}>{bad || !use ? t.ui.close : a.keyKeepOld}</button>}
       </section>
     </div>
   );

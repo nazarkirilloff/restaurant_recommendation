@@ -3,7 +3,7 @@
 import * as api from "./api";
 import { ApiError } from "./api";
 import * as C from "./crypto";
-import type { LocalStore } from "./localCopy";
+import type { LocalCopy, LocalStore } from "./localCopy";
 import { emptyDoc, mergeDocs, readDoc, sameDoc, type VaultDoc } from "./vaultDoc";
 
 export type SyncState =
@@ -20,7 +20,7 @@ export type CabinetState =
   | { status: "starting" }
   | { status: "none" }
   /** Signed out from another device, or the password was changed there. */
-  | { status: "ended"; login: string }
+  | { status: "ended"; login: string; unsaved: boolean }
   | { status: "open"; login: string; doc: VaultDoc; sync: SyncState; stay: boolean; merged: number };
 
 export interface Device {
@@ -62,7 +62,11 @@ export class Cabinet {
   #pushing: Promise<void> | null = null;
   #timer: ReturnType<typeof setTimeout> | undefined;
   /** Unsaved work of a session that was ended elsewhere; joins the vault at the next sign-in. */
-  #orphan: { id: string; doc: VaultDoc } | null = null;
+  #orphan: { id: string; doc: VaultDoc; stored: boolean } | null = null;
+  /** A cabinet whose creation got no answer: trying again must give the same recovery key. */
+  #attempt: { id: string; auth: string; code: string; raw: C.Bytes } | null = null;
+  /** Changes of what this device keeps, one after another. */
+  #disk: Promise<unknown> = Promise.resolve();
 
   constructor(deps: Deps) {
     this.#deps = deps;
@@ -70,6 +74,11 @@ export class Cabinet {
 
   get state(): CabinetState {
     return this.#state;
+  }
+  /** Closing the page now would lose changes. */
+  get atRisk(): boolean {
+    const o = this.#open;
+    return o ? o.sync !== "saved" && !o.stay : !!this.#orphan && !this.#orphan.stored;
   }
   subscribe = (f: () => void) => {
     this.#listeners.add(f);
@@ -86,45 +95,61 @@ export class Cabinet {
   /** At page start: opens the copy kept on this device, if there is one. */
   async start(): Promise<void> {
     try {
-      const copy = await this.#deps.store.read();
-      if (copy) {
-        const saved = await this.#readCopy(copy);
-        if (saved) {
-          this.#open = { id: copy.id, key: copy.key, stay: true, sync: saved.dirty ? "saving" : "saved", merged: 0, ...saved };
-          this.#show();
-          void this.pull();
-          return;
-        }
-        await this.#deps.store.clear();
+      const copy = await this.#deps.store.get("me");
+      const saved = copy && (await this.#readCopy(copy, copy.key));
+      if (saved) {
+        this.#open = { id: copy.id, key: copy.key!, stay: true, sync: saved.dirty ? "saving" : "saved", merged: 0, ...saved };
+        this.#show();
+        void this.pull();
+        return;
       }
+      if (copy) await this.#deps.store.swap("me", copy, null);
     } catch {
       /* no storage in this browser or window: sign in as usual */
     }
     this.#show();
+    await this.#goodbye();
   }
 
   /** Creates the cabinet and returns its recovery key, which exists nowhere else. */
   async create(login: string, password: string, stay: boolean, doc: VaultDoc = emptyDoc()): Promise<string> {
+    await this.#goodbye();
     const pw = await C.fromPassword(login, password, this.#deps.kdf);
-    const text = C.newRecoveryKey();
-    const rec = await C.fromRecoveryKey(pw.id, C.readRecoveryKey(text)!);
-    const raw = C.newVaultKey();
+    const old = this.#attempt;
+    const again = old?.id === pw.id && old.auth === pw.auth;
+    const { code, raw } = (this.#attempt = again ? old : { id: pw.id, auth: pw.auth, code: C.newRecoveryKey(), raw: C.newVaultKey() });
+    const rec = await C.fromRecoveryKey(pw.id, C.readRecoveryKey(code)!);
     const key = await C.usable(raw);
-    await this.#deps.call("create", {
-      id: pw.id,
-      auth: pw.auth,
-      recAuth: rec.auth,
-      keyPw: await C.wrapKey(pw, raw),
-      keyRec: await C.wrapKey(rec, raw),
-      vault: await C.sealDoc(key, pw.id, 1, doc),
-      stay,
-    });
+    try {
+      await this.#deps.call("create", {
+        id: pw.id,
+        auth: pw.auth,
+        recAuth: rec.auth,
+        keyPw: await C.wrapKey(pw, raw),
+        keyRec: await C.wrapKey(rec, raw),
+        vault: await C.sealDoc(key, pw.id, 1, doc),
+        stay,
+      });
+      await this.#enter({ id: pw.id, login: login.trim(), key, doc, rev: 1, dirty: false, stay, sync: "saved", merged: 0 });
+    } catch (e) {
+      // Only an unanswered request may have worked after all.
+      if (!(e instanceof ApiError) || e.code !== "taken" || !again) {
+        if (!(e instanceof ApiError) || (e.code !== "offline" && e.code !== "server")) this.#attempt = null;
+        throw e;
+      }
+      const r = await this.#deps.call("login", { id: pw.id, auth: pw.auth, stay }).catch((x) => {
+        throw x instanceof ApiError && x.code === "wrong" ? e : x;
+      });
+      await this.#unlock(pw, login, stay, String(r.key), r);
+      this.save(doc);
+    }
+    this.#attempt = null;
     raw.fill(0);
-    await this.#enter({ id: pw.id, login: login.trim(), key, doc, rev: 1, dirty: false, stay, sync: "saved", merged: 0 });
-    return text;
+    return code;
   }
 
   async signIn(login: string, password: string, stay: boolean): Promise<void> {
+    await this.#goodbye();
     const pw = await C.fromPassword(login, password, this.#deps.kdf);
     const r = await this.#deps.call("login", { id: pw.id, auth: pw.auth, stay });
     await this.#unlock(pw, login, stay, String(r.key), r);
@@ -134,6 +159,7 @@ export class Cabinet {
   async recover(login: string, recoveryKey: string, password: string, stay: boolean): Promise<void> {
     const bytes = C.readRecoveryKey(recoveryKey);
     if (!bytes) throw new ApiError("wrong");
+    await this.#goodbye();
     const pw = await C.fromPassword(login, password, this.#deps.kdf);
     const rec = await C.fromRecoveryKey(pw.id, bytes);
     const step = await this.#deps.call("recover", { id: pw.id, recAuth: rec.auth });
@@ -158,23 +184,31 @@ export class Cabinet {
   }
 
   async #enter(o: Open) {
+    const kept = await this.#moveIn(o);
     this.#open = o;
-    const orphan = this.#orphan;
-    this.#orphan = null;
-    await this.#persist(true);
+    if (this.#orphan?.id === o.id) {
+      kept.push(this.#orphan.doc);
+      this.#orphan = null;
+    }
     void C.sealText(o.key, o.id, this.#deps.device)
-      .then((label) => this.#deps.call("label", { label }))
+      .then((label) => this.#call(o, "label", { label }))
       .catch(() => {});
-    if (orphan?.id === o.id) this.save(mergeDocs(o.doc, orphan.doc));
-    else this.#show();
+    this.#show();
+    this.save(kept.reduce(mergeDocs, o.doc));
   }
 
   // --- saving ----------------------------------------------------------------------
 
-  /** Shows the change at once, then saves it in the background. */
+  /** Changes what is open now, whatever another device has added since the screen was drawn. */
+  update(change: (doc: VaultDoc) => VaultDoc): void {
+    if (this.#open) this.save(change(this.#open.doc));
+  }
+  /** Shows the change at once, then saves it in the background. Joins, never replaces: `doc` may be older than what is open. */
   save(doc: VaultDoc): void {
     const o = this.#open;
-    if (!o || sameDoc(doc, o.doc)) return;
+    if (!o) return;
+    doc = mergeDocs(o.doc, doc);
+    if (sameDoc(doc, o.doc)) return;
     o.doc = doc;
     o.dirty = true;
     if (o.sync !== "unreadable") o.sync = "saving";
@@ -202,7 +236,7 @@ export class Cabinet {
       this.#show();
       try {
         const vault = await C.sealDoc(o.key, o.id, base + 1, doc);
-        const r = await this.#deps.call("vault", { base, vault });
+        const r = await this.#call(o, "vault", { base, vault });
         if (this.#open !== o) return;
         o.rev = Number(r.rev);
         if (o.doc === doc) {
@@ -228,9 +262,10 @@ export class Cabinet {
   /** Fetches what other devices saved. */
   async pull(): Promise<void> {
     const o = this.#open;
-    if (!o || this.#pushing) return;
+    if (!o) return this.#goodbye();
+    if (this.#pushing) return;
     try {
-      const r = await this.#deps.call(`vault?rev=${o.rev}`);
+      const r = await this.#call(o, `vault?rev=${o.rev}`);
       if (this.#open !== o || this.#pushing) return;
       if (typeof r.vault === "string" && !(await this.#take(o, Number(r.rev), r.vault))) return;
       if (o.dirty) await this.push();
@@ -276,53 +311,103 @@ export class Cabinet {
   }
 
   #ended(o: Open) {
-    if (o.dirty) this.#orphan = { id: o.id, doc: o.doc };
+    if (o.dirty) this.#orphan = { id: o.id, doc: o.doc, stored: false };
     this.#open = null;
     clearTimeout(this.#timer);
-    void this.#deps.store.clear().catch(() => {});
-    this.#show({ status: "ended", login: o.login });
+    void this.#queue(async (disk) => {
+      if (o.dirty && o.stay) {
+        await disk.put(`left/${o.id}`, { id: o.id, sealed: await this.#sealCopy(o) });
+        if (this.#orphan?.id === o.id) this.#orphan.stored = true;
+      }
+      const copy = await disk.get("me");
+      if (copy?.id === o.id) await disk.swap("me", copy, null);
+    }).then(() => this.#state.status === "ended" && this.#show(this.#state));
+    this.#show({ status: "ended", login: o.login, unsaved: o.dirty });
   }
-  /** From "ended" to the page without a cabinet. */
+  /** From "ended" to the page without a cabinet. Unsaved changes still wait for the next sign-in. */
   leaveEnded(): void {
-    this.#orphan = null;
     this.#show();
   }
 
   // --- the copy on this device --------------------------------------------------------
-  async #readCopy(copy: { id: string; key: CryptoKey; sealed: string }) {
-    const x = (await C.openDoc(copy.key, `${copy.id}/device`, 0, copy.sealed)) as { login: string; rev: number; dirty: boolean; doc: unknown } | null;
+  #queue(act: (disk: LocalStore) => Promise<void>): Promise<void> {
+    const run = this.#disk.then(() => act(this.#deps.store)).catch(() => {});
+    this.#disk = run;
+    return run;
+  }
+  #sealCopy({ id, key, login, rev, dirty, doc }: Open): Promise<string> {
+    return C.sealDoc(key, `${id}/device`, 0, { login, rev, dirty, doc });
+  }
+  async #readCopy(copy: LocalCopy | null, key: CryptoKey | undefined) {
+    if (!copy?.sealed || !key) return null;
+    const x = (await C.openDoc(key, `${copy.id}/device`, 0, copy.sealed)) as { login: string; rev: number; dirty: boolean; doc: unknown } | null;
     const doc = x && readDoc(x.doc);
     return x && doc ? { login: x.login, rev: x.rev, dirty: x.dirty, doc } : null;
   }
-  async #persist(first = false): Promise<void> {
-    const o = this.#open;
-    if (!o) return;
-    try {
-      if (!o.stay) {
-        if (first) await this.#deps.store.clear();
-        return;
+  /** Takes over this device's storage. Returns what an earlier session of the same cabinet left unsaved here. */
+  async #moveIn(o: Open): Promise<VaultDoc[]> {
+    const left: VaultDoc[] = [];
+    await this.#queue(async (disk) => {
+      const before = await disk.get("me");
+      const saved = await this.#readCopy(before, before?.key);
+      if (before && saved?.dirty) {
+        if (before.id === o.id) left.push(saved.doc);
+        // Someone else's: put aside, without the key, for when they sign in.
+        else await disk.put(`left/${before.id}`, { id: before.id, sealed: before.sealed });
       }
-      if (!first) {
-        const now = await this.#deps.store.read();
+      const aside = await this.#readCopy(await disk.get(`left/${o.id}`), o.key);
+      if (aside) left.push(aside.doc);
+      await disk.del("bye");
+      if (o.stay) {
+        const all = { ...o, doc: left.reduce(mergeDocs, o.doc), dirty: left.length > 0 };
+        // Storage may be full or forbidden: the cabinet still works, only from the server.
+        await disk.put("me", { id: o.id, key: o.key, sealed: await this.#sealCopy(all) }).catch(() => (o.stay = false));
+      } else await disk.del("me");
+      await disk.del(`left/${o.id}`);
+    });
+    return left;
+  }
+  #persist(): Promise<void> {
+    const o = this.#open;
+    if (!o?.stay) return Promise.resolve();
+    return this.#queue(async (disk) => {
+      for (let i = 0; i < 5; i++) {
+        const now = await disk.get("me");
         // Signed out in another tab: don't bring the copy back.
-        if (!now || now.id !== o.id) return;
-        const saved = await this.#readCopy(now);
+        if (this.#open !== o || now?.id !== o.id) return;
+        const saved = await this.#readCopy(now, o.key);
         // Another tab may have written something this one hasn't seen.
-        if (saved?.dirty && !sameDoc(saved.doc, o.doc)) {
+        if (saved?.dirty) {
           const joined = mergeDocs(saved.doc, o.doc);
           if (!sameDoc(joined, o.doc)) {
             o.doc = joined;
             o.dirty = true;
           }
         }
+        if (await disk.swap("me", now, { id: o.id, key: o.key, sealed: await this.#sealCopy(o) })) return;
       }
-      const { login, rev, dirty, doc } = o;
-      const sealed = await C.sealDoc(o.key, `${o.id}/device`, 0, { login, rev, dirty, doc });
-      if (this.#open === o) await this.#deps.store.write({ id: o.id, key: o.key, sealed });
-    } catch {
-      // Storage is full or forbidden: the cabinet still works, only from the server.
-      if (first) o.stay = false;
-    }
+    });
+  }
+  /** Removes everything this device keeps of a cabinet. */
+  #wipe(id: string): Promise<void> {
+    return this.#queue(async (disk) => {
+      await disk.del(`left/${id}`);
+      const copy = await disk.get("me");
+      if (copy?.id === id) await disk.swap("me", copy, null);
+    });
+  }
+  /** Signing out offline leaves the session open on the server: this ends it at the next contact. */
+  async #goodbye(): Promise<void> {
+    await this.#queue(async (disk) => {
+      const bye = await disk.get("bye");
+      if (!bye) return;
+      try {
+        await this.#deps.call("logout", {}, bye.id);
+      } catch (e) {
+        if (!(e instanceof ApiError) || e.code !== "signed_out") return;
+      }
+      await disk.del("bye");
+    });
   }
 
   // --- the account ----------------------------------------------------------------------
@@ -330,11 +415,15 @@ export class Cabinet {
     if (!this.#open) throw new ApiError("signed_out");
     return this.#open;
   }
+  /** A request of a signed-in page: names its cabinet, because the browser may be signed in to another by now. */
+  #call(o: Open, path: string, body?: object) {
+    return this.#deps.call(path, body, o.id);
+  }
   /** Runs an account request; if it turns out this device was signed out, the whole page learns it. */
   async #ask(path: string, body?: object) {
     const o = this.#need();
     try {
-      return await this.#deps.call(path, body);
+      return await this.#call(o, path, body);
     } catch (e) {
       if (e instanceof ApiError && e.code === "signed_out" && this.#open === o) this.#ended(o);
       throw e;
@@ -356,12 +445,17 @@ export class Cabinet {
 
   /** Leaves the cabinet on this device. Works offline too: the local copy goes at once. */
   async signOut(): Promise<void> {
+    const o = this.#open;
+    if (!o) return;
     this.#open = null;
-    this.#orphan = null;
     clearTimeout(this.#timer);
-    await this.#deps.store.clear().catch(() => {});
+    await this.#wipe(o.id);
     this.#show();
-    await this.#deps.call("logout", {}).catch(() => {});
+    try {
+      await this.#call(o, "logout", {});
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.code !== "signed_out") await this.#queue((disk) => disk.put("bye", { id: o.id }));
+    }
   }
 
   async #rawKey(password: string): Promise<{ pw: C.Credentials; raw: C.Bytes }> {
@@ -378,14 +472,14 @@ export class Cabinet {
     raw.fill(0);
     await this.#ask("password", { auth: pw.auth, newAuth: fresh.auth, keyPw });
   }
-  async replaceRecoveryKey(password: string): Promise<string> {
+  /** Makes a new recovery key. The old one works until `use` succeeds, so the person can save the new one first. */
+  async newRecoveryKey(password: string): Promise<{ code: string; use: () => Promise<void> }> {
     const { pw, raw } = await this.#rawKey(password);
-    const text = C.newRecoveryKey();
-    const rec = await C.fromRecoveryKey(pw.id, C.readRecoveryKey(text)!);
+    const code = C.newRecoveryKey();
+    const rec = await C.fromRecoveryKey(pw.id, C.readRecoveryKey(code)!);
     const keyRec = await C.wrapKey(rec, raw);
     raw.fill(0);
-    await this.#ask("recovery-key", { auth: pw.auth, recAuth: rec.auth, keyRec });
-    return text;
+    return { code, use: async () => void (await this.#ask("recovery-key", { auth: pw.auth, recAuth: rec.auth, keyRec })) };
   }
   /** Deletes the cabinet from the server and this device; other devices lose it at their next contact. */
   async erase(password: string): Promise<void> {
@@ -393,7 +487,7 @@ export class Cabinet {
     await this.#ask("erase", { auth: pw.auth });
     this.#open = null;
     clearTimeout(this.#timer);
-    await this.#deps.store.clear().catch(() => {});
+    await this.#wipe(pw.id);
     this.#show();
   }
 }

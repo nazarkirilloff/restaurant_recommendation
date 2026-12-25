@@ -6,10 +6,11 @@ import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ApiError } from "../src/cabinet/api";
 import { Cabinet, type Deps } from "../src/cabinet/cabinet";
 import * as C from "../src/cabinet/crypto";
-import type { LocalCopy, LocalStore } from "../src/cabinet/localCopy";
+import type { LocalCopy, LocalStore, Slot } from "../src/cabinet/localCopy";
 import { weakness } from "../src/cabinet/password";
-import { emptyDoc, mergeDocs, type VaultDoc } from "../src/cabinet/vaultDoc";
-import { handleApi, MAX_VAULT } from "./api";
+import { emptyDoc, getWorkbook, mergeDocs, putWorkbook, type VaultDoc } from "../src/cabinet/vaultDoc";
+import type { ParsedWorkbook } from "../src/types";
+import { handleApi, MAX_VAULT, tidy } from "./api";
 import { openDb } from "./node";
 import { network } from "./worker";
 
@@ -34,9 +35,20 @@ beforeEach(() => {
 /** A browser: its own cookies, storage and network. */
 function device(ip = "203.0.113.1") {
   const jar = new Map<string, string>();
-  const net = { up: true };
-  let disk: LocalCopy | null = null;
-  const store: LocalStore = { read: async () => disk, write: async (c) => void (disk = c), clear: async () => void (disk = null) };
+  /** `lose`: the server gets the request, but its answer never arrives. */
+  const net = { up: true, lose: false };
+  const disk = new Map<Slot, LocalCopy>();
+  const store: LocalStore = {
+    get: async (k) => disk.get(k) ?? null,
+    put: async (k, v) => void disk.set(k, v),
+    del: async (k) => void disk.delete(k),
+    swap: async (k, was, v) => {
+      if (disk.get(k)?.sealed !== was.sealed) return false;
+      if (v) disk.set(k, v);
+      else disk.delete(k);
+      return true;
+    },
+  };
   const raw = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
     const req = new Request(`${SITE}/api/${path}`, {
       method,
@@ -60,19 +72,20 @@ function device(ip = "203.0.113.1") {
     store,
     device: "Тест, Chrome",
     retry: 1e9,
-    call: async (path, body) => {
+    call: async (path, body, account = "1") => {
       if (!net.up) throw new ApiError("offline");
-      const res = await raw(body ? "POST" : "GET", path, body);
+      const res = await raw(body ? "POST" : "GET", path, body, { "x-cabinet": account });
+      if (net.lose) throw new ApiError("offline");
       const data = (await res.json()) as Record<string, unknown>;
       if (res.ok) return data;
       throw new ApiError(data.error as "wrong", data);
     },
   };
-  return { cabinet: new Cabinet(deps), deps, raw, jar, net, disk: () => disk };
+  return { cabinet: new Cabinet(deps), deps, raw, jar, net, store, disk: () => disk.get("me") ?? null, left: () => [...disk.keys()].filter((k) => k !== "me") };
 }
 const doc = (...names: string[]): VaultDoc => {
   const d = emptyDoc();
-  for (const [i, n] of names.entries()) d.people[n] = { name: `Ім'я ${n}`, sheets: [], info: [], u: i + 1 };
+  for (const [i, n] of names.entries()) d.people[n] = { name: `Ім'я ${n}`, u: i + 1 };
   return d;
 };
 const names = (c: Cabinet) => (c.state.status === "open" ? Object.keys(c.state.doc.people).sort() : c.state.status);
@@ -83,6 +96,8 @@ const add = (c: Cabinet, ...n: string[]) => {
 const settle = async (c: Cabinet) => {
   await c.push();
   await c.push();
+  // What this device keeps is written a moment later.
+  await new Promise((r) => setTimeout(r, 15));
 };
 const code = (p: Promise<unknown>) => p.then(() => "ok", (e: ApiError) => e.code);
 
@@ -165,11 +180,79 @@ describe("one cabinet on several devices", () => {
     await a.cabinet.signOutDevice(list.find((d) => !d.here)!.sid);
     b.net.up = true;
     await settle(b.cabinet);
-    expect([b.cabinet.state.status, b.disk()]).toEqual(["ended", null]);
-    await b.cabinet.signIn("lost", PW, true);
-    await settle(b.cabinet);
+    expect([b.cabinet.state, b.disk()]).toMatchObject([{ status: "ended", unsaved: true }, null]);
+    // The page is closed and opened again: what's left can't be read without the password.
+    await new Promise((r) => setTimeout(r, 20));
+    const again = new Cabinet(b.deps);
+    await again.start();
+    expect([again.state.status, b.left().length]).toEqual(["none", 1]);
+    expect((await b.store.get(b.left()[0]))!.key).toBeUndefined();
+    await again.signIn("lost", PW, true);
+    await settle(again);
+    expect(b.left()).toEqual([]);
     await a.cabinet.pull();
     expect(names(a.cabinet)).toEqual(["0", "unsaved"]);
+  });
+
+  it("two people's cabinets in tabs of one browser never mix", async () => {
+    const mum = device();
+    const dad = new Cabinet(mum.deps);
+    await mum.cabinet.create("mum", PW, true, doc("mum"));
+    mum.net.up = false;
+    add(mum.cabinet, "mum offline");
+    await settle(mum.cabinet);
+    mum.net.up = true;
+    await dad.create("dad", PW, true, doc("dad"));
+    add(mum.cabinet, "mum 2");
+    await settle(mum.cabinet);
+    expect(mum.cabinet.state.status).toBe("ended");
+    await mum.cabinet.signOut();
+    add(dad, "dad 2");
+    await settle(dad);
+    expect(dad.state).toMatchObject({ sync: "saved" });
+    expect(mum.disk()).not.toBeNull();
+    const other = device();
+    await other.cabinet.signIn("dad", PW, false);
+    expect(names(other.cabinet)).toEqual(["dad", "dad 2"]);
+    // Nothing Mum entered is lost: it joins when she signs in here again.
+    await new Promise((r) => setTimeout(r, 20));
+    const later = new Cabinet(mum.deps);
+    await later.signIn("mum", PW, false);
+    await settle(later);
+    expect(names(later)).toEqual(["mum", "mum 2", "mum offline"]);
+  });
+
+  it("saving something made from an older state keeps what has arrived since", async () => {
+    const a = device();
+    const b = device();
+    const wb = (...days: number[]): ParsedWorkbook => ({
+      fileName: "", info: [], events: [], person: {},
+      data: [{ name: "Blood", categories: ["c"], dates: [], markers: [{ nameEn: "ALT", nameUa: "", category: "c", standard: { kind: "none" as const, raw: "" }, biohacker: { kind: "none" as const, raw: "" }, measurements: days.map((d) => ({ date: new Date(2024, 0, d), raw: String(d), value: { kind: "number" as const, numeric: d, text: String(d) } })) }] }],
+    });
+    const days = (c: Cabinet) => (c.state.status === "open" ? getWorkbook(c.state.doc, "p")!.data[0].markers[0].measurements.map((m) => m.raw) : []);
+    await a.cabinet.create("form", PW, true, putWorkbook(emptyDoc(), "p", "Я", wb(1), 1));
+    await b.cabinet.signIn("form", PW, true);
+    if (a.cabinet.state.status !== "open") throw new Error();
+    const whenOpened = a.cabinet.state.doc;
+    b.cabinet.update((d) => putWorkbook(d, "p", "Я", wb(1, 2)));
+    await settle(b.cabinet);
+    await a.cabinet.pull();
+    a.cabinet.save(putWorkbook(whenOpened, "p", "Я", wb(1, 3)));
+    await settle(a.cabinet);
+    await b.cabinet.pull();
+    expect([days(a.cabinet), days(b.cabinet)]).toEqual([["1", "2", "3"], ["1", "2", "3"]]);
+  });
+
+  it("signing out offline ends the session on the server at the next contact", async () => {
+    const a = device();
+    await a.cabinet.create("bye", PW, true, doc("0"));
+    a.net.up = false;
+    await a.cabinet.signOut();
+    a.net.up = true;
+    expect(db.raw.prepare("SELECT count(*) AS n FROM sessions").get()).toEqual({ n: 1 });
+    await new Cabinet(a.deps).start();
+    expect(db.raw.prepare("SELECT count(*) AS n FROM sessions").get()).toEqual({ n: 0 });
+    expect(a.left()).toEqual([]);
   });
 });
 
@@ -191,7 +274,14 @@ describe("password and recovery key", () => {
     await a.cabinet.pull();
     expect(a.cabinet.state.status).toBe("ended");
     await a.cabinet.signIn("pw", "третій довгий пароль 3", false);
-    const fresh = await a.cabinet.replaceRecoveryKey("третій довгий пароль 3");
+    const { code: fresh, use } = await a.cabinet.newRecoveryKey("третій довгий пароль 3");
+    // Until it's confirmed, and whatever happens to the answer, a key the person has seen works.
+    expect(await code(device().cabinet.recover("pw", key, "третій довгий пароль 3", false))).toBe("ok");
+    await a.cabinet.signIn("pw", "третій довгий пароль 3", false);
+    a.net.lose = true;
+    expect(await code(use())).toBe("offline");
+    a.net.lose = false;
+    expect(await code(use())).toBe("ok");
     expect(await code(device().cabinet.recover("pw", key, PW, false))).toBe("wrong");
     expect(await code(device().cabinet.recover("pw", fresh, PW, false))).toBe("ok");
   });
@@ -205,7 +295,53 @@ describe("password and recovery key", () => {
     await a.cabinet.erase(PW);
     for (const t of ["accounts", "sessions"]) expect(db.raw.prepare(`SELECT count(*) AS n FROM ${t}`).get()).toEqual({ n: 0 });
     await b.cabinet.pull();
+    await settle(b.cabinet);
     expect([b.cabinet.state.status, b.disk(), a.disk()]).toEqual(["ended", null, null]);
+  });
+
+  it("creating again after a lost answer opens the same cabinet with the same key", async () => {
+    const a = device();
+    a.net.lose = true;
+    expect(await code(a.cabinet.create("lost", PW, false, doc("0")))).toBe("offline");
+    a.net.lose = false;
+    const key = await a.cabinet.create("lost", PW, false, doc("0", "1"));
+    await settle(a.cabinet);
+    const b = device();
+    expect(await code(b.cabinet.recover("lost", key, PW, false))).toBe("ok");
+    expect(names(b.cabinet)).toEqual(["0", "1"]);
+    // Someone else's login is still just taken.
+    expect(await code(device().cabinet.create("lost", PW, false))).toBe("taken");
+  });
+
+  it("a password that changed a moment ago neither opens nor changes anything", async () => {
+    const a = device();
+    await a.cabinet.create("race", PW, true, doc("0"));
+    const old = await C.fromPassword("race", PW, a.deps.kdf);
+    const thief = device("192.0.2.66");
+    await thief.cabinet.signIn("race", PW, true);
+    const real = db.run;
+    /** Runs `meanwhile` right after the server has checked the old password. */
+    const after = (meanwhile: () => Promise<unknown>, skip = 0) => {
+      db.run = (async (sql: string, ...args: string[]) => {
+        const r = await real(sql, ...args);
+        if (/^SELECT id.*auth_pw = \?$/.test(sql) && skip-- === 0) {
+          db.run = real;
+          await meanwhile();
+        }
+        return r;
+      }) as typeof db.run;
+    };
+    const next = "новий довгий пароль 9";
+    after(() => a.cabinet.changePassword(PW, next));
+    const r = await thief.raw("POST", "login", { id: old.id, auth: old.auth, stay: true });
+    expect([r.status, r.headers.get("set-cookie")]).toEqual([401, null]);
+    await a.cabinet.changePassword(next, PW);
+    await thief.cabinet.signIn("race", PW, true);
+    // Its first request only fetches the key, the second one changes the password.
+    after(() => a.cabinet.changePassword(PW, next), 1);
+    expect(await code(thief.cabinet.changePassword(PW, "пароль злодія 12345"))).toBe("wrong");
+    expect(await code(device().cabinet.signIn("race", next, false))).toBe("ok");
+    expect(db.raw.prepare("SELECT count(*) AS n FROM sessions").get()).toEqual({ n: 2 });
   });
 
   it("refuses passwords that are long but easy", () => {
@@ -248,6 +384,31 @@ describe("someone hostile", () => {
     expect(await code(evil.cabinet.signIn("target", PW, false))).toBe("ok");
   });
 
+  it("a flood of guesses from one provider's block stops there, and a signed-in device still works", async () => {
+    const a = device();
+    await a.cabinet.create("target", PW, true, doc("0"));
+    const id = await C.accountId("target", a.deps.kdf);
+    const ask = async (ip: string) => (await device(ip).raw("POST", "login", { id, auth: "A".repeat(43) + "=" })).status;
+    const near = [];
+    for (let i = 0; i < 60; i++) near.push(await ask(`2001:db8:1:${i.toString(16)}`));
+    expect(near.filter((s) => s === 401)).toHaveLength(40);
+    for (let i = 0; i < 1000; i++) await ask(`10.${i % 250}.${i >> 5}.7`);
+    expect(await code(device("198.51.100.9").cabinet.signIn("target", PW, false))).toBe("too_many");
+    expect(await code(a.cabinet.changePassword(PW, "новий довгий пароль 9"))).toBe("ok");
+  });
+
+  it("a flood of new cabinets is stopped before it fills the database", async () => {
+    let made = 0;
+    for (let i = 0; i < 80; i++) made += Number((await code(device(`10.0.${i}.1`).cabinet.create(`flood ${i}`, PW, false))) === "ok");
+    expect(made).toBe(60);
+  });
+
+  it("forgets counters and sessions once they expire", async () => {
+    await device().cabinet.create("tidy", PW, false);
+    await tidy(db, clock + 13 * 3_600_000);
+    for (const t of ["sessions", "attempts"]) expect(db.raw.prepare(`SELECT count(*) AS n FROM ${t}`).get()).toEqual({ n: 0 });
+  });
+
   it("counts guesses sent in parallel", async () => {
     await device().cabinet.create("target", PW, false);
     const evil = device("192.0.2.66");
@@ -273,9 +434,11 @@ describe("someone hostile", () => {
     for (const h of forged) {
       expect((await a.raw("POST", "logout", {}, h)).status).toBe(403);
     }
-    expect((await a.raw("GET", "vault")).status).toBe(200);
-    expect((await a.raw("GET", "vault", undefined, { cookie: "" })).status).toBe(401);
-    expect((await a.raw("GET", "vault", undefined, { cookie: `__Host-cabinet=${"A".repeat(43)}` })).status).toBe(401);
+    const me = { "x-cabinet": await C.accountId("csrf", a.deps.kdf) };
+    expect((await a.raw("GET", "vault", undefined, me)).status).toBe(200);
+    expect((await a.raw("GET", "vault")).status).toBe(401);
+    expect((await a.raw("GET", "vault", undefined, { ...me, cookie: "" })).status).toBe(401);
+    expect((await a.raw("GET", "vault", undefined, { ...me, cookie: `__Host-cabinet=${"A".repeat(43)}` })).status).toBe(401);
   });
 
   it("can't reach another cabinet's sessions or vault", async () => {
@@ -293,6 +456,7 @@ describe("someone hostile", () => {
   it("gets a plain refusal for malformed, oversized and unknown requests", async () => {
     const a = device();
     await a.cabinet.create("fuzz", PW, true, doc("0"));
+    const me = { "x-cabinet": await C.accountId("fuzz", a.deps.kdf) };
     const bad: [string, unknown][] = [
       ["login", "{"],
       ["login", "[]"],
@@ -307,11 +471,11 @@ describe("someone hostile", () => {
       ["logout", { sid: "%" }],
     ];
     for (const [path, body] of bad) {
-      const r = await a.raw("POST", path, body);
+      const r = await a.raw("POST", path, body, me);
       expect([r.status, await r.json()], path + JSON.stringify(body)).toEqual([400, { error: "bad_request" }]);
     }
-    expect((await a.raw("POST", "vault", { base: 1, vault: "A".repeat(MAX_VAULT + 4) })).status).toBe(413);
-    expect((await a.raw("POST", "vault", "x".repeat(MAX_VAULT + 20_000))).status).toBe(413);
+    expect((await a.raw("POST", "vault", { base: 1, vault: "A".repeat(MAX_VAULT + 4) }, me)).status).toBe(413);
+    expect((await a.raw("POST", "vault", "x".repeat(MAX_VAULT + 20_000), me)).status).toBe(413);
     expect((await a.raw("GET", "nothing")).status).toBe(404);
     expect((await a.raw("DELETE", "vault")).status).toBe(404);
     expect(names(a.cabinet)).toEqual(["0"]);

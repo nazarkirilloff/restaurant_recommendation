@@ -19,7 +19,7 @@ interface Props {
   /** Edit this day (from a marker's history); omitted → today. */
   date?: Date;
   query?: string;
-  onSave: (wb: ParsedWorkbook) => void;
+  onSave: (from: ParsedWorkbook, wb: ParsedWorkbook) => void;
   onClose: () => void;
 }
 const BLANK: NewMarker = { nameEn: "", nameUa: "", category: "", standard: "", biohacker: "" };
@@ -68,7 +68,7 @@ export function ResultsEditor({ workbook: given, sheet: initialSheet, date: init
       });
       if (entries.length) next = setResults(next, s.name, date, entries);
     }
-    onSave(next);
+    onSave(workbook, next);
   };
   const name = (marker.nameEn || marker.nameUa).trim();
   const duplicate = current.markers.some((m) => [m.nameEn, m.nameUa].some((n) => n && n.toLowerCase() === name.toLowerCase()));

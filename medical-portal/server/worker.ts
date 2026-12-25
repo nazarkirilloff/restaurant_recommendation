@@ -1,6 +1,6 @@
 // Cloudflare entry point: files come straight from the asset store, only
 // /api/* runs this code (wrangler.jsonc → run_worker_first).
-import { handleApi, type Db } from "./api.ts";
+import { handleApi, tidy, type Db } from "./api.ts";
 
 interface D1Result {
   results?: unknown[];
@@ -16,20 +16,24 @@ interface WorkerEnv {
   CABINET_SECRET: string;
 }
 
+const open = ({ DB }: WorkerEnv): Db => ({
+  async run(sql, ...args) {
+    const r = await DB.prepare(sql).bind(...args).all();
+    return { rows: (r.results ?? []) as never[], changes: r.meta.changes ?? 0 };
+  },
+  async batch(statements) {
+    const all = await DB.batch(statements.map(([sql, ...args]) => DB.prepare(sql).bind(...args)));
+    return all.map((r) => ({ changes: r.meta.changes ?? 0 }));
+  },
+});
+
 export default {
+  async scheduled(_: unknown, env: WorkerEnv): Promise<void> {
+    await tidy(open(env));
+  },
   async fetch(req: Request, env: WorkerEnv): Promise<Response> {
     if (!new URL(req.url).pathname.startsWith("/api/")) return env.ASSETS.fetch(req);
-    const db: Db = {
-      async run(sql, ...args) {
-        const r = await env.DB.prepare(sql).bind(...args).all();
-        return { rows: (r.results ?? []) as never[], changes: r.meta.changes ?? 0 };
-      },
-      async batch(statements) {
-        const all = await env.DB.batch(statements.map(([sql, ...args]) => env.DB.prepare(sql).bind(...args)));
-        return all.map((r) => ({ changes: r.meta.changes ?? 0 }));
-      },
-    };
-    return handleApi(req, { db, secret: env.CABINET_SECRET, ip: network(req.headers.get("cf-connecting-ip") ?? "unknown") });
+    return handleApi(req, { db: open(env), secret: env.CABINET_SECRET, ip: network(req.headers.get("cf-connecting-ip") ?? "unknown") });
   },
 };
 

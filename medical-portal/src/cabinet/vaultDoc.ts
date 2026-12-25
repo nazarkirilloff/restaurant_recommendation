@@ -3,7 +3,7 @@
 // item by item (the later change wins), so nothing entered on either is lost.
 // A deleted item leaves a marker without content, so it doesn't come back.
 import type { DataSheet, HealthEvent, InfoSheet, Marker, ParsedWorkbook, Person } from "../types";
-import { isoDay } from "../lib/dates";
+import { byDay, isoDay } from "../lib/dates";
 import { markerKey } from "../lib/markerKey";
 import { parseValue } from "../lib/parseValue";
 import { toMarker } from "../lib/edit";
@@ -18,8 +18,12 @@ type Items<T> = Record<string, Item<T>>;
 
 interface PersonData {
   name: string;
+}
+interface FactsData {
   sex?: Person["sex"];
   birthYear?: number;
+}
+interface FileData {
   sheets: string[];
   info: InfoSheet[];
 }
@@ -43,17 +47,22 @@ interface EventData {
 
 export interface VaultDoc {
   v: 1;
+  /** Keys of the first three: the person. Apart, so that a new name and a new birth year both survive a merge. */
   people: Items<PersonData>;
+  facts: Items<FactsData>;
+  files: Items<FileData>;
   /** Keys: `${person}/${sheet}/${marker}/${n}`; n tells rows of one name apart. */
   markers: Items<MarkerData>;
-  /** Keys: `${marker key}@${day}`. */
+  /** Keys: `${marker key}@${day}`, with `#1`, `#2` for further results of one day. */
   results: Items<ResultData>;
   /** Keys: `${person}/${id}`. */
   events: Items<EventData>;
+  /** About the cabinet itself. "key": the person confirmed that the recovery key is saved. */
+  notes: Items<{ ok: true }>;
 }
-const TABLES = ["people", "markers", "results", "events"] as const;
+const TABLES = ["people", "facts", "files", "markers", "results", "events", "notes"] as const;
 
-export const emptyDoc = (): VaultDoc => ({ v: 1, people: {}, markers: {}, results: {}, events: {} });
+export const emptyDoc = (): VaultDoc => ({ v: 1, people: {}, facts: {}, files: {}, markers: {}, results: {}, events: {}, notes: {} });
 
 const live = <T,>(i: Item<T> | undefined): i is Stamp & T => !!i && !("x" in i);
 const isRecord = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
@@ -78,6 +87,14 @@ export function mergeDocs(a: VaultDoc, b: VaultDoc): VaultDoc {
     for (const [k, i] of Object.entries(y)) {
       const j = Object.hasOwn(x, k) ? x[k] : undefined;
       if (!j || i.u > j.u || (i.u === j.u && canonical(i) > canonical(j))) merged[k] = i;
+    }
+    if (t !== "people" && t !== "notes") {
+      // Entered on one device while the person was being deleted on another: goes too.
+      for (const [k, i] of Object.entries(merged)) {
+        const id = k.split("/", 1)[0];
+        const p = Object.hasOwn(out.people, id) ? out.people[id] : undefined;
+        if (p && "x" in p && !("x" in i)) merged[k] = { u: Math.max(i.u, p.u), x: 1 };
+      }
     }
     (out[t] as Items<object>) = merged;
   }
@@ -115,11 +132,13 @@ function markerIds(person: string, sheet: DataSheet): string[] {
 const eventId = (person: string, e: HealthEvent) => `${person}/${isoDay(e.date)} ${e.text}`;
 
 function itemsOf(id: string, name: string, wb: ParsedWorkbook) {
-  const person: PersonData = { name, sheets: wb.data.map((s) => s.name), info: wb.info };
-  if (wb.person.sex) person.sex = wb.person.sex;
-  if (wb.person.birthYear) person.birthYear = wb.person.birthYear;
+  const facts: FactsData = {};
+  if (wb.person.sex) facts.sex = wb.person.sex;
+  if (wb.person.birthYear) facts.birthYear = wb.person.birthYear;
   const want = {
-    people: { [id]: person } as Record<string, object>,
+    people: { [id]: { name } satisfies PersonData } as Record<string, object>,
+    facts: { [id]: facts } as Record<string, object>,
+    files: { [id]: { sheets: wb.data.map((s) => s.name), info: wb.info } satisfies FileData } as Record<string, object>,
     markers: {} as Record<string, object>,
     results: {} as Record<string, object>,
     events: {} as Record<string, object>,
@@ -137,7 +156,7 @@ function itemsOf(id: string, name: string, wb: ParsedWorkbook) {
         o,
       };
       want.markers[ids[o]] = data;
-      for (const x of m.measurements) want.results[`${ids[o]}@${isoDay(x.date)}`] = { r: x.raw } satisfies ResultData;
+      for (const [k, x] of byDay(m.measurements)) want.results[`${ids[o]}@${k}`] = { r: x.raw } satisfies ResultData;
     });
   }
   for (const e of wb.events) want.events[eventId(id, e)] = { d: isoDay(e.date), t: e.text } satisfies EventData;
@@ -150,6 +169,7 @@ export function putWorkbook(doc: VaultDoc, id: string, name: string, wb: ParsedW
   const want = wb && itemsOf(id, name, wb);
   const out = { ...doc };
   for (const t of TABLES) {
+    if (t === "notes") continue;
     const have = doc[t] as Items<object>;
     const next: Items<object> = { ...have };
     const target = want?.[t] ?? {};
@@ -172,6 +192,8 @@ export function renameProfile(doc: VaultDoc, id: string, name: string): VaultDoc
   const wb = getWorkbook(doc, id);
   return wb ? putWorkbook(doc, id, name, wb) : doc;
 }
+export const keySaved = (doc: VaultDoc) => live(doc.notes.key);
+export const noteKeySaved = (doc: VaultDoc, now = Date.now()): VaultDoc => ({ ...doc, notes: { ...doc.notes, key: { u: Math.max(now, (doc.notes.key?.u ?? 0) + 1), ok: true } } });
 export const removeProfile = (doc: VaultDoc, id: string) => putWorkbook(doc, id, "", null);
 
 const day = (s: string) => {
@@ -181,24 +203,29 @@ const day = (s: string) => {
 
 /** One person's results as the workbook the rest of the portal works with; null if there is no such person. */
 export function getWorkbook(doc: VaultDoc, id: string): ParsedWorkbook | null {
-  const p = Object.hasOwn(doc.people, id) ? doc.people[id] : undefined;
-  if (!live(p)) return null;
+  const at = <T,>(items: Items<T>) => {
+    const i = Object.hasOwn(items, id) ? items[id] : undefined;
+    return live(i) ? i : null;
+  };
+  if (!at(doc.people)) return null;
+  const facts = at(doc.facts);
+  const about = at(doc.files);
   const results = new Map<string, [string, string][]>();
   for (const [k, r] of Object.entries(doc.results)) {
     if (!live(r) || !belongs(k, id)) continue;
-    const at = k.lastIndexOf("@");
-    const list = results.get(k.slice(0, at)) ?? [];
-    list.push([k.slice(at + 1), r.r]);
-    results.set(k.slice(0, at), list);
+    const cut = k.lastIndexOf("@");
+    const list = results.get(k.slice(0, cut)) ?? [];
+    list.push([k.slice(cut + 1), r.r]);
+    results.set(k.slice(0, cut), list);
   }
-  const sheets = new Map<string, { o: number; k: string; m: Marker }[]>(p.sheets.map((s) => [s, []]));
+  const sheets = new Map<string, { o: number; k: string; m: Marker }[]>((about?.sheets ?? []).map((s) => [s, []]));
   for (const [k, m] of Object.entries(doc.markers)) {
     if (!live(m) || !belongs(k, id)) continue;
     const marker = toMarker({ nameEn: m.en, nameUa: m.ua, category: m.cat, standard: m.std, biohacker: m.bio }, m.sheet);
     marker.measurements = (results.get(k) ?? [])
-      .map(([d, raw]) => ({ date: day(d), raw, value: parseValue(raw) }))
-      .filter((x) => x.value.kind !== "empty")
-      .sort((a, b) => +a.date - +b.date);
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([d, raw]) => ({ date: day(d.slice(0, 10)), raw, value: parseValue(raw) }))
+      .filter((x) => x.value.kind !== "empty");
     if (!sheets.has(m.sheet)) sheets.set(m.sheet, []);
     sheets.get(m.sheet)!.push({ o: m.o, k, m: marker });
   }
@@ -216,9 +243,9 @@ export function getWorkbook(doc: VaultDoc, id: string): ParsedWorkbook | null {
     .flatMap(([k, e]) => (live(e) && belongs(k, id) ? [{ date: day(e.d), text: e.t }] : []))
     .sort((a, b) => +a.date - +b.date);
   const person: Person = {};
-  if (p.sex) person.sex = p.sex;
-  if (p.birthYear) person.birthYear = p.birthYear;
-  return { fileName: "analiznyk.xlsx", data, info: p.info, events, person };
+  if (facts?.sex) person.sex = facts.sex;
+  if (facts?.birthYear) person.birthYear = facts.birthYear;
+  return { fileName: "analiznyk.xlsx", data, info: about?.info ?? [], events, person };
 }
 
 /**

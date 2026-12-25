@@ -51,7 +51,7 @@ export function PdfImport({ file, onClose }: { file: File; onClose: () => void }
   const save = (e: FormEvent) => {
     e.preventDefault();
     if (!canSave) return;
-    commit(applyImport(workbook, rows!, date));
+    commit(workbook, applyImport(workbook, rows!, date));
     toast(t.ui.add.added(used.length));
     onClose();
     go({ at: "over" });

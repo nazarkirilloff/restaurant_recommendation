@@ -55,8 +55,8 @@ export interface AppState {
   dark: boolean;
   setDark: (d: boolean) => void;
 
-  /** Saves a changed workbook (in the file's units). */
-  commit: (next: ParsedWorkbook) => void;
+  /** Saves a changed workbook (in the file's units). `from` is the `file` it was made of: only the difference is saved. */
+  commit: (from: ParsedWorkbook | null, next: ParsedWorkbook) => void;
   /** Adds a newly read workbook to what is open. */
   add: (wb: ParsedWorkbook, prefer?: "old" | "new") => void;
   openFile: (f: File) => void;
@@ -71,13 +71,23 @@ export interface AppState {
   docForNew: () => VaultDoc;
 
   /** A recovery key that has to be saved before anything else. */
-  newKey: { login: string; code: string } | null;
-  showKey: (k: { login: string; code: string } | null) => void;
+  newKey: NewKey | null;
+  showKey: (k: NewKey | null) => void;
 
   dialog: Dialog | null;
   ask: (d: Dialog | null) => void;
   toast: (text: string) => void;
 }
+
+export interface NewKey {
+  login: string;
+  code: string;
+  /** Replaces the old key with this one; absent when the cabinet was created with it. */
+  use?: () => Promise<void>;
+}
+
+/** Where a workbook on the screen came from. Another device may change the cabinet, or delete the person, while it's being edited. */
+const origin = new WeakMap<ParsedWorkbook, { doc: VaultDoc; id: string; name: string }>();
 
 const Ctx = createContext<AppState | null>(null);
 export function useApp(): AppState {
@@ -116,6 +126,8 @@ export function AppProvider({ children }: { children: (toastText: string | null)
   const cab = useSyncExternalStore(cabinet.subscribe, () => cabinet.state);
   const [guest, setGuest] = useState<{ wb: ParsedWorkbook; demo: boolean; typed: boolean } | null>(null);
   const [chosen, setChosen] = useState<string | null>(null);
+  /** The same at every attempt to create the cabinet, or a repeated one would add a second profile. */
+  const [firstId] = useState(() => newPersonId());
   const [mode, setMode] = useState<RangeMode>("standard");
   const [units, setUnits] = useSetting<UnitSystem>("medical-portal:units", ["si", "us"], () => "si");
   const [theme, setTheme] = useSetting("theme", ["light", "dark"] as const, () => (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
@@ -177,14 +189,19 @@ export function AppProvider({ children }: { children: (toastText: string | null)
     wasOpen.current = open;
   }, [open, go]);
 
-  const file = useMemo(() => (doc ? (person ? getWorkbook(doc, person) : null) : (guest?.wb ?? null)), [doc, person, guest]);
+  const file = useMemo(() => {
+    if (!doc) return guest?.wb ?? null;
+    const wb = person ? getWorkbook(doc, person) : null;
+    if (wb) origin.set(wb, { doc, id: person, name: people.find((p) => p.id === person)!.name });
+    return wb;
+  }, [doc, person, people, guest]);
   const view = useMemo(() => (file ? convertWorkbook(forPerson(file), units) : null), [file, units]);
   const rows = useMemo(() => (view ? buildRows(view, mode) : []), [view, mode]);
   const groups = useMemo(() => groupRows(rows), [rows]);
   const latest = useMemo(() => rows.reduce<Date | null>((d, r) => (!d || r.latest.date > d ? r.latest.date : d), null), [rows]);
 
   // --- leaving with something unsaved ------------------------------------------------
-  const atRisk = cab.status === "open" ? cab.sync !== "saved" && !cab.stay : !!guest?.typed;
+  const atRisk = cabinet.atRisk || (cab.status !== "open" && !!guest?.typed);
   useEffect(() => {
     if (!atRisk) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
@@ -194,15 +211,21 @@ export function AppProvider({ children }: { children: (toastText: string | null)
 
   // --- changes -------------------------------------------------------------------------
   const commit = useCallback(
-    (next: ParsedWorkbook, typed = true) => {
+    (from: ParsedWorkbook | null, next: ParsedWorkbook, typed = true) => {
       const s = cabinet.state;
       if (s.status === "open") {
+        const was = from && origin.get(from);
         const list = profiles(s.doc);
-        const p = list.find((x) => x.id === person) ?? list[0] ?? { id: newPersonId(), name: t.ui.data.me };
-        cabinet.save(putWorkbook(s.doc, p.id, p.name, next));
+        if (was && list.some((p) => p.id === was.id)) return cabinet.save(putWorkbook(was.doc, was.id, was.name, next));
+        // The person was deleted on another device meanwhile (what's on the screen comes back as a new
+        // profile, never into someone else's), or this is the cabinet's first content.
+        const id = newPersonId();
+        cabinet.update((d) => putWorkbook(d, id, was?.name ?? t.ui.data.me, next));
+        setChosen(id);
+        if (was) toast(t.ui.sync.revived(was.name));
       } else setGuest((g) => ({ wb: next, demo: false, typed: typed || !!g?.typed }));
     },
-    [person, t],
+    [t, toast],
   );
   const base = guest?.demo ? null : file;
   const hasResults = !!base?.data.some((s) => s.dates.length);
@@ -212,7 +235,7 @@ export function AppProvider({ children }: { children: (toastText: string | null)
       ask(null);
       if (!base || !hasResults) {
         // An untouched empty profile keeps the sex and age already given for it.
-        commit(base ? { ...wb, person: { ...wb.person, ...base.person } } : wb, false);
+        commit(file, base ? combine(base, wb) : wb, false);
         toast(t.ui.add.added(total(wb)));
         go({ at: "over" });
         return;
@@ -222,10 +245,10 @@ export function AppProvider({ children }: { children: (toastText: string | null)
       const next = combine(base, wb, prefer ?? "new");
       const more = total(next) - total(base) + (prefer === "new" ? c.n : 0);
       toast(more ? t.ui.add.added(more) : t.ui.add.nothing);
-      if (more) commit(next, false);
+      if (more) commit(base, next, false);
       go({ at: "over" });
     },
-    [base, hasResults, commit, toast, go, t],
+    [base, file, hasResults, commit, toast, go, t],
   );
 
   const openFile = useCallback(
@@ -252,14 +275,14 @@ export function AppProvider({ children }: { children: (toastText: string | null)
       go({ at: "over" });
     }),
     startManual: () => {
-      if (!base) commit(emptyWorkbook(), false);
+      if (!base) commit(null, emptyWorkbook(), false);
       ask({ k: "editor" });
     },
     closeGuest: () => {
       setGuest(null);
       go({ at: "over" });
     },
-    docForNew: () => (guest && !guest.demo ? putWorkbook(emptyDoc(), newPersonId(), t.ui.data.me, guest.wb) : emptyDoc()),
+    docForNew: () => (guest && !guest.demo ? putWorkbook(emptyDoc(), firstId, t.ui.data.me, guest.wb) : emptyDoc()),
     newKey, showKey, dialog, ask, toast,
   };
   return (

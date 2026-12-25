@@ -60,9 +60,11 @@ function rangeUnitOf(r: ReferenceRange): string | undefined {
   return "unit" in r ? r.unit : undefined;
 }
 
+const known = (nameEn: string): Conversion | undefined => (Object.hasOwn(CONVERSIONS, markerKey(nameEn)) ? CONVERSIONS[markerKey(nameEn)] : undefined);
+
 /** The conversion that applies to this marker, if its unit is the expected SI one. */
 export function conversionFor(marker: Marker): Conversion | null {
-  const c = CONVERSIONS[markerKey(marker.nameEn)];
+  const c = known(marker.nameEn);
   const unit = rangeUnitOf(marker.standard);
   if (!c || !unit || normalizeUnit(unit) !== c.from) return null;
   return c;
@@ -137,7 +139,7 @@ export function convertWorkbook(wb: ParsedWorkbook, system: UnitSystem): ParsedW
 
 /** The SI ↔ conventional pair known for a marker name, e.g. mmol/L ↔ mg/dL for LDL. */
 export function molarFactor(nameEn: string): { from: string; to: string; factor: number } | null {
-  const c = CONVERSIONS[markerKey(nameEn)];
+  const c = known(nameEn);
   // "mg/dL BUN" counts only the nitrogen of urea; labs' "mg/dL" may mean either.
   return c && !/BUN/.test(c.to) ? c : null;
 }

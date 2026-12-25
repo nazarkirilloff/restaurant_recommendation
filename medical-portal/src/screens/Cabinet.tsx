@@ -4,7 +4,7 @@ import { useApp } from "../app/store";
 import { cabinet } from "../cabinet/browser";
 import type { Device } from "../cabinet/cabinet";
 import { MIN_PASSWORD } from "../cabinet/crypto";
-import { getWorkbook, newPersonId, putWorkbook, removeProfile, renameProfile, type Profile } from "../cabinet/vaultDoc";
+import { getWorkbook, keySaved, newPersonId, putWorkbook, removeProfile, renameProfile, type Profile } from "../cabinet/vaultDoc";
 import { isoDay } from "../lib/dates";
 import { emptyWorkbook } from "../lib/edit";
 import { downloadFile, exportInBrowser } from "../lib/exportInBrowser";
@@ -84,7 +84,7 @@ function Archive() {
   const date = (day: string) => showDate(days.find((d) => d.day === day)!.date, t);
   const remove = (d: Analysis) => {
     const next = days.at(-1) === d ? days.at(-2) : undefined;
-    ask({ k: "ask", title: a.delTitle(showDate(d.date, t)), text: cab.status === "open" ? a.delText(d.total, next ? showDate(next.date, t) : null) : a.delGuest(d.total), yes: a.remove, no: a.keep, run: () => file && commit(withoutDay(file, d.day)) });
+    ask({ k: "ask", title: a.delTitle(showDate(d.date, t)), text: cab.status === "open" ? a.delText(d.total, next ? showDate(next.date, t) : null) : a.delGuest(d.total), yes: a.remove, no: a.keep, run: () => file && commit(file, withoutDay(file, d.day)) });
   };
   if (!days.length) return null;
   return (
@@ -170,7 +170,7 @@ function MyData() {
                   <span className="grow"><b>{p.name}</b><small>{d.analyses(n)}{p.id === person && `, ${d.current2}`}</small></span>
                   {p.id !== person && <button type="button" className="ln" onClick={() => { setPerson(p.id); go({ at: "over" }); }}>{d.openProfile}</button>}
                   <button type="button" className="ln" aria-label={`${d.rename}: ${p.name}`} onClick={() => setForm({ rename: p })}>{d.rename}</button>
-                  {people.length > 1 && <button type="button" className="ib-b" aria-label={`${d.removeProfile}: ${p.name}`} onClick={() => ask({ k: "ask", title: `${d.removeProfile}: ${p.name}?`, text: d.removeProfileText(p.name), yes: t.ui.arch.remove, no: t.ui.arch.keep, run: () => cabinet.save(removeProfile(doc, p.id)) })}><Icon name="bin" size={18} /></button>}
+                  {people.length > 1 && <button type="button" className="ib-b" aria-label={`${d.removeProfile}: ${p.name}`} onClick={() => ask({ k: "ask", title: `${d.removeProfile}: ${p.name}?`, text: d.removeProfileText(p.name), yes: t.ui.arch.remove, no: t.ui.arch.keep, run: () => cabinet.update((now) => removeProfile(now, p.id)) })}><Icon name="bin" size={18} /></button>}
                 </li>
               );
             })}
@@ -187,16 +187,16 @@ function MyData() {
           </ul>
           {others && <><button type="button" className="ln" onClick={() => out(() => cabinet.signOutOthers())}>{d.outOthers}</button><p className="mu">{d.outNote}</p></>}
         </section>
-        <section className="bx"><h2>{d.keys}</h2><p className="mu">{d.keysText}</p><div className="btns"><button type="button" className="bt b2" onClick={() => setForm("password")}>{d.change}</button><button type="button" className="bt b2" onClick={() => setForm("key")}>{d.newKey}</button></div></section>
+        <section className="bx"><h2>{d.keys}</h2>{!keySaved(doc) && <div className="trb"><b>{d.noKey}</b><p>{d.noKeyText}</p></div>}<p className="mu">{d.keysText}</p><div className="btns"><button type="button" className="bt b2" onClick={() => setForm("password")}>{d.change}</button><button type="button" className="bt b2" onClick={() => setForm("key")}>{d.newKey}</button></div></section>
         <section className="bx"><Table /></section>
         <section className="bx"><h2>{d.sees}</h2><p>{d.seesText}</p><h2>{d.notSees}</h2><p>{d.notSeesText}</p><button type="button" className="ln" onClick={() => ask({ k: "privacy" })}>{t.ui.privacy.link}</button></section>
         <section className="bx bx-r"><h2>{d.erase}</h2><p>{d.eraseText}</p><button type="button" className="bt bd" onClick={() => setForm("erase")}>{d.eraseButton}</button></section>
       </div>
       {(form === "password" || form === "key" || form === "erase") && <SecretForm kind={form} login={cab.login} onClose={() => setForm(null)} onDone={(x) => { setForm(null); if (x) toast(x); }} />}
-      {form !== null && typeof form !== "string" && <NameForm title={d.rename} initial={form.rename.name} onClose={() => setForm(null)} onSave={(name) => cabinet.save(renameProfile(doc, form.rename.id, name))} />}
+      {form !== null && typeof form !== "string" && <NameForm title={d.rename} initial={form.rename.name} onClose={() => setForm(null)} onSave={(name) => cabinet.update((now) => renameProfile(now, form.rename.id, name))} />}
       {form === "profile" && <NameForm title={d.addProfile} initial="" onClose={() => setForm(null)} onSave={(name) => {
         const id = newPersonId();
-        cabinet.save(putWorkbook(doc, id, name, emptyWorkbook()));
+        cabinet.update((now) => putWorkbook(now, id, name, emptyWorkbook()));
         setPerson(id);
         go({ at: "over" });
       }} />}
@@ -239,7 +239,7 @@ function SecretForm({ kind, login, onClose, onDone }: { kind: "password" | "key"
     setBusy(true);
     setBad(null);
     const run = kind === "password" ? cabinet.changePassword(old, next).then(() => onDone(d.changed))
-      : kind === "key" ? cabinet.replaceRecoveryKey(old).then((code) => { onDone(); showKey({ login, code }); })
+      : kind === "key" ? cabinet.newRecoveryKey(old).then((k) => { onDone(); showKey({ login, ...k }); })
       : cabinet.erase(old).then(() => onDone(d.erased));
     run.catch((err) => {
       setBusy(false);

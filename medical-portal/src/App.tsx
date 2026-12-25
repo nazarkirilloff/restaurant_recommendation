@@ -50,7 +50,7 @@ function Failed({ retry }: { retry: () => void }) {
 
 function Screen() {
   const { t, route, rows, cab, reading, failure, clearFailure, pickFile, newKey } = useApp();
-  if (newKey) return <RecoveryKey login={newKey.login} code={newKey.code} />;
+  if (newKey) return <RecoveryKey key={newKey.code} {...newKey} />;
   if (reading) return <div role="status"><Head title={t.ui.start.reading}><p>{t.ui.start.readingText}</p></Head></div>;
   if (failure) {
     const e = t.errors[failure.code](failure.ext);

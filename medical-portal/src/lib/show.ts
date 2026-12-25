@@ -72,9 +72,12 @@ export function showVerdict(v: Verdict, t: Strings, lang: Lang, opts: { target?:
   return w[v.tone];
 }
 
+/** Names come from files: "constructor" must not find what every object has. */
+const own = <T,>(table: Record<string, T>, key: string): T | undefined => (Object.hasOwn(table, key) ? table[key] : undefined);
+
 /** A short everyday name where one is known, else the file's own. */
 export function showName(m: Marker, lang: Lang): string {
-  if (lang === "uk") return SHORT_UK[markerKey(m.nameEn)] ?? (m.nameUa || m.nameEn);
+  if (lang === "uk") return own(SHORT_UK, markerKey(m.nameEn)) ?? (m.nameUa || m.nameEn);
   return m.nameEn || m.nameUa;
 }
 /** The file's full name when a shorter one is shown as the title. */
@@ -85,6 +88,6 @@ export function fullName(m: Marker, lang: Lang): string {
 
 export const showDate = (d: Date, t: Strings) => formatDateLong(d, t.locale).replace(/\s*р\.$/, "").replace(/ /g, "\u00a0");
 
-export const showSheet = (name: string, t: Strings) => t.ui.sheets[name.trim().toLowerCase()] ?? name;
+export const showSheet = (name: string, t: Strings) => own(t.ui.sheets, name.trim().toLowerCase()) ?? name;
 const CATEGORIES: Record<string, string> = { routine: "Загальний аналіз", microscopy: "Мікроскопія", stool: "Кал", "blood group": "Група крові" };
-export const showCategory = (name: string, lang: Lang) => (lang === "uk" ? (CATEGORIES[name.trim().toLowerCase()] ?? name) : name);
+export const showCategory = (name: string, lang: Lang) => (lang === "uk" ? (own(CATEGORIES, name.trim().toLowerCase()) ?? name) : name);

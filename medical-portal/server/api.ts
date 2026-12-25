@@ -32,12 +32,18 @@ const MAX_BODY = MAX_VAULT + 10_000;
 const LIMITS = {
   /** Password or recovery-key attempts for one cabinet from one address. */
   guess: { n: 10, per: 15 * MINUTE },
-  /** …from anywhere. High, so that a stranger can't easily lock someone out. */
-  account: { n: 200, per: HOUR },
+  /** …from one provider's block of addresses (IPv6 /48), which one person can own. */
+  block: { n: 40, per: 15 * MINUTE },
+  /** …from anywhere. High, because reaching it also stops the owner from signing in on a new device. */
+  account: { n: 1000, per: HOUR },
   /** …for any cabinet from one address (a household or an office may share it). */
   address: { n: 100, per: 15 * MINUTE },
   create: { n: 10, per: HOUR },
+  createBlock: { n: 20, per: HOUR },
+  /** …by everyone together, and the space new cabinets may take: a flood must not stop the others from saving. */
+  createAll: { n: 60, per: HOUR },
 };
+const CAPACITY = 300_000_000;
 
 class Refusal extends Error {
   status: number;
@@ -126,10 +132,10 @@ async function readBody(req: Request): Promise<Body> {
   throw new Refusal(400, "bad_request");
 }
 
-/** Requests that change anything must come from this site's own pages. */
+/** Requests that change anything must come from this site's own pages. The header names the account, see `session`. */
 function sameSite(req: Request) {
   const origin = req.headers.get("origin");
-  if (origin !== new URL(req.url).origin || req.headers.get("x-cabinet") !== "1" || !/^application\/json\b/.test(req.headers.get("content-type") ?? "")) {
+  if (origin !== new URL(req.url).origin || !/^(1|[0-9a-f]{64})$/.test(req.headers.get("x-cabinet") ?? "") || !/^application\/json\b/.test(req.headers.get("content-type") ?? "")) {
     throw new Refusal(403, "foreign_request");
   }
 }
@@ -186,19 +192,21 @@ async function route(req: Request, env: Env): Promise<Response> {
   const sent = new RegExp(`(?:^|;\\s*)${COOKIE}=([A-Za-z0-9_-]{43})(?:;|$)`).exec(req.headers.get("cookie") ?? "")?.[1];
   const session = async (): Promise<Session> => {
     const found = sent && (await db.run<Session>("SELECT token, sid, account, stay, seen FROM sessions WHERE token = ? AND expires > ?", await sha256(sent), now)).rows[0];
-    if (!found) throw new Refusal(401, "signed_out");
+    // Two people may use one browser: a page left open must not act on the cabinet opened after it.
+    if (!found || req.headers.get("x-cabinet") !== found.account) throw new Refusal(401, "signed_out");
     return { ...found, cookie: sent };
   };
   const cookie = (token: string, stay: boolean) =>
     `${COOKIE}=${token}; Path=/; Secure; HttpOnly; SameSite=Strict${token ? (stay ? `; Max-Age=${STAY / 1000}` : "") : "; Max-Age=0"}`;
   type Statement = [sql: string, ...args: (string | number)[]];
-  const newSession = async (account: string, stay: boolean) => {
-    // Signing in again on this device replaces its earlier session.
-    const old: Statement = ["DELETE FROM sessions WHERE token = ?", sent ? await sha256(sent) : ""];
+  // Signing in again on this device replaces its earlier session.
+  const forget = async (): Promise<Statement> => ["DELETE FROM sessions WHERE token = ?", sent ? await sha256(sent) : ""];
+  /** `authPw`: the password it was opened with must still be the account's when the row is written. */
+  const newSession = async (account: string, stay: boolean, authPw: string) => {
     const token = b64(random(32)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
     const sid = hex(random(8));
     const add: Statement = [
-      "INSERT INTO sessions (token, sid, account, label, stay, created, seen, expires) SELECT ?, ?, id, '', ?, ?, ?, ? FROM accounts WHERE id = ?",
+      "INSERT INTO sessions (token, sid, account, label, stay, created, seen, expires) SELECT ?, ?, id, '', ?, ?, ?, ? FROM accounts WHERE id = ? AND auth_pw = ?",
       await sha256(token),
       sid,
       stay ? 1 : 0,
@@ -206,8 +214,9 @@ async function route(req: Request, env: Env): Promise<Response> {
       now,
       now + (stay ? STAY : VISIT),
       account,
+      authPw,
     ];
-    return { open: [old, add], sid, cookie: cookie(token, stay) };
+    return { add, sid, cookie: cookie(token, stay) };
   };
 
   // --- guessing ---
@@ -227,20 +236,30 @@ async function route(req: Request, env: Env): Promise<Response> {
     return k;
   };
   const ACCOUNT = "SELECT id, key_pw, key_rec, vault, rev FROM accounts";
-  /** The account, if the proof is right. The answer is the same for a wrong proof and for no such cabinet. */
-  const prove = async (id: string, kind: "password" | "recovery", value: string): Promise<Account> => {
-    // Separate counters: someone guessing the password can't block the recovery key.
+  const block = env.ip.includes(":") ? env.ip.split(":").slice(0, 3).join(":") : env.ip;
+  /**
+   * The account, if the proof is right. The answer is the same for a wrong proof and for no such cabinet.
+   * `proven` is what the database holds for the proof: whatever is changed next must require it
+   * again (`changed`), or a password change in between would be undone.
+   */
+  const prove = async (id: string, kind: "password" | "recovery", value: string, s?: Session): Promise<Account & { proven: string }> => {
+    // Separate counters: someone guessing the password can't block the recovery key…
     await spend("address", env.ip);
     const mine = await spend("guess", `${kind} ${id} ${env.ip}`);
-    await spend("account", `${kind} ${id}`);
-    const { rows } =
-      kind === "password"
-        ? await db.run<Account>(`${ACCOUNT} WHERE id = ? AND auth_pw = ?`, id, await keys.mac("password", value))
-        : await db.run<Account>(`${ACCOUNT} WHERE id = ? AND auth_rec = ?`, id, await sha256(value));
+    await spend("block", `${kind} ${id} ${block}`);
+    // …or a device that is signed in.
+    await spend("account", s ? `session ${s.token}` : `${kind} ${id}`);
+    const proven = kind === "password" ? await keys.mac("password", value) : await sha256(value);
+    const { rows } = await db.run<Account>(`${ACCOUNT} WHERE id = ? AND ${kind === "password" ? "auth_pw" : "auth_rec"} = ?`, id, proven);
     if (!rows[0]) throw new Refusal(401, "wrong");
     await db.run("DELETE FROM attempts WHERE k = ?", mine);
-    return rows[0];
+    return { ...rows[0], proven };
   };
+  const changed = (n: number) => {
+    if (!n) throw new Refusal(401, "wrong");
+  };
+  /** Only if the statement before it in the same batch has set this password. */
+  const IF_SET = "AND EXISTS (SELECT 1 FROM accounts WHERE id = ? AND auth_pw = ?)";
 
   if (req.method !== "GET") sameSite(req);
 
@@ -258,17 +277,26 @@ async function route(req: Request, env: Env): Promise<Response> {
         vaultOf(b),
       ];
       await spend("create", env.ip);
-      const s = await newSession(id, b.stay === true);
-      const added = await db.run("INSERT INTO accounts (id, auth_pw, auth_rec, key_pw, key_rec, vault, rev) VALUES (?, ?, ?, ?, ?, ?, 1) ON CONFLICT DO NOTHING", ...row);
+      await spend("createBlock", block);
+      await spend("createAll", "");
+      const { rows } = await db.run<{ n: number }>("SELECT total(length(vault)) AS n FROM accounts");
+      if (rows[0].n > CAPACITY) throw new Refusal(429, "too_many", { wait: HOUR / 1000 });
+      const s = await newSession(id, b.stay === true, row[1]);
+      // One transaction: an account without the session, or the other way round, would strand the person.
+      const [added] = await db.batch([
+        ["INSERT INTO accounts (id, auth_pw, auth_rec, key_pw, key_rec, vault, rev) VALUES (?, ?, ?, ?, ?, ?, 1) ON CONFLICT DO NOTHING", ...row],
+        // The recovery proof is new for every cabinet, so this matches only the row just added.
+        [`${s.add[0]} AND auth_rec = ?`, ...(s.add.slice(1) as string[]), row[2]],
+      ]);
       if (!added.changes) throw new Refusal(409, "taken");
-      await db.batch(s.open);
+      await db.batch([await forget()]);
       return withCookie(json({ rev: 1, sid: s.sid }, 201), s.cookie);
     }
     case "POST /api/login": {
       const b = await readBody(req);
       const a = await prove(accountId(b), "password", proof(b, "auth"));
-      const s = await newSession(a.id, b.stay === true);
-      await db.batch([["DELETE FROM sessions WHERE expires <= ?", now], ["DELETE FROM attempts WHERE expires <= ?", now], ...s.open]);
+      const s = await newSession(a.id, b.stay === true, a.proven);
+      changed((await db.batch([await forget(), s.add]))[1].changes);
       return withCookie(json({ key: await keys.open(a.id, a.key_pw), rev: a.rev, vault: a.vault, sid: s.sid }), s.cookie);
     }
     // Two steps: get the wrapped key with the recovery proof, then set a new password with it.
@@ -276,12 +304,15 @@ async function route(req: Request, env: Env): Promise<Response> {
       const b = await readBody(req);
       const a = await prove(accountId(b), "recovery", proof(b, "recAuth"));
       if (b.auth === undefined) return json({ key: a.key_rec });
-      const s = await newSession(a.id, b.stay === true);
-      await db.batch([
-        ["UPDATE accounts SET auth_pw = ?, key_pw = ? WHERE id = ?", await keys.mac("password", proof(b, "auth")), await keys.seal(a.id, wrapped(b, "keyPw")), a.id],
-        ["DELETE FROM sessions WHERE account = ?", a.id],
-        ...s.open,
+      const next = await keys.mac("password", proof(b, "auth"));
+      const s = await newSession(a.id, b.stay === true, next);
+      const [done] = await db.batch([
+        ["UPDATE accounts SET auth_pw = ?, key_pw = ? WHERE id = ? AND auth_rec = ?", next, await keys.seal(a.id, wrapped(b, "keyPw")), a.id, a.proven],
+        [`DELETE FROM sessions WHERE account = ? ${IF_SET}`, a.id, a.id, next],
+        await forget(),
+        s.add,
       ]);
+      changed(done.changes);
       return withCookie(json({ rev: a.rev, vault: a.vault, sid: s.sid }), s.cookie);
     }
 
@@ -334,40 +365,45 @@ async function route(req: Request, env: Env): Promise<Response> {
     // --- signed in, and the password entered again ---
     case "POST /api/key": {
       const s = await session();
-      const a = await prove(s.account, "password", proof(await readBody(req), "auth"));
+      const a = await prove(s.account, "password", proof(await readBody(req), "auth"), s);
       return json({ key: await keys.open(a.id, a.key_pw) });
     }
     case "POST /api/password": {
       const s = await session();
       const b = await readBody(req);
       const next = [await keys.mac("password", proof(b, "newAuth")), await keys.seal(s.account, wrapped(b, "keyPw"))];
-      await prove(s.account, "password", proof(b, "auth"));
-      await db.batch([
-        ["UPDATE accounts SET auth_pw = ?, key_pw = ? WHERE id = ?", ...next, s.account],
-        ["DELETE FROM sessions WHERE account = ? AND token <> ?", s.account, s.token],
+      const a = await prove(s.account, "password", proof(b, "auth"), s);
+      const [done] = await db.batch([
+        ["UPDATE accounts SET auth_pw = ?, key_pw = ? WHERE id = ? AND auth_pw = ?", ...next, s.account, a.proven],
+        [`DELETE FROM sessions WHERE account = ? AND token <> ? ${IF_SET}`, s.account, s.token, s.account, next[0]],
       ]);
+      changed(done.changes);
       return json({});
     }
     case "POST /api/recovery-key": {
       const s = await session();
       const b = await readBody(req);
       const next = [await sha256(proof(b, "recAuth")), wrapped(b, "keyRec")];
-      await prove(s.account, "password", proof(b, "auth"));
-      await db.run("UPDATE accounts SET auth_rec = ?, key_rec = ? WHERE id = ?", ...next, s.account);
+      const a = await prove(s.account, "password", proof(b, "auth"), s);
+      changed((await db.run("UPDATE accounts SET auth_rec = ?, key_rec = ? WHERE id = ? AND auth_pw = ?", ...next, s.account, a.proven)).changes);
       return json({});
     }
     case "POST /api/erase": {
       const s = await session();
-      await prove(s.account, "password", proof(await readBody(req), "auth"));
-      await db.batch([
-        ["DELETE FROM sessions WHERE account = ?", s.account],
-        ["DELETE FROM accounts WHERE id = ?", s.account],
+      const a = await prove(s.account, "password", proof(await readBody(req), "auth"), s);
+      const [, done] = await db.batch([
+        [`DELETE FROM sessions WHERE account = ? ${IF_SET}`, s.account, s.account, a.proven],
+        ["DELETE FROM accounts WHERE id = ? AND auth_pw = ?", s.account, a.proven],
       ]);
+      changed(done.changes);
       return withCookie(json({}), cookie("", false));
     }
   }
   throw new Refusal(404, "not_found");
 }
+
+/** Once a day: what has expired says when and from where someone signed in, so it doesn't stay. */
+export const tidy = (db: Db, now = Date.now()) => db.batch([["DELETE FROM sessions WHERE expires <= ?", now], ["DELETE FROM attempts WHERE expires <= ?", now]]);
 
 function withCookie(res: Response, cookie: string): Response {
   res.headers.set("Set-Cookie", cookie);

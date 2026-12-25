@@ -31,7 +31,7 @@ function Body({ d }: { d: Dialog }) {
     case "retest": return <RetestDialog />;
     case "privacy": return <PrivacyDialog />;
     case "compare": return <CompareDialog a={d.a} b={d.b} />;
-    case "editor": return file && <ResultsEditor key={`${d.sheet}${d.date}`} workbook={file} sheet={d.sheet} date={d.date} query={d.query} onSave={(wb) => { commit(wb); close(); }} onClose={close} />;
+    case "editor": return file && <ResultsEditor key={`${d.sheet}${d.date}`} workbook={file} sheet={d.sheet} date={d.date} query={d.query} onSave={(from, wb) => { commit(from, wb); close(); }} onClose={close} />;
     case "pdf": return <PdfImport file={d.file} onClose={close} />;
     case "clash": {
       const dates = d.dates.slice(0, 3).map((x) => showDate(x, t)).join(", ") + (d.dates.length > 3 ? "…" : "");
@@ -95,7 +95,7 @@ function PersonDialog() {
   if (!file) return null;
   const save = (e: FormEvent) => {
     e.preventDefault();
-    commit({ ...file, person: { ...(sex && { sex: sex as Person["sex"] }), ...(year && { birthYear: Number(year) }) } });
+    commit(file, { ...file, person: { ...(sex && { sex: sex as Person["sex"] }), ...(year && { birthYear: Number(year) }) } });
     ask(null);
   };
   return (
@@ -114,7 +114,7 @@ function EventsDialog() {
   const [text, setText] = useState("");
   if (!file) return null;
   const date = parseDateText(day);
-  const set = (events: typeof file.events) => commit({ ...file, events });
+  const set = (events: typeof file.events) => commit(file, { ...file, events });
   const add = (e: FormEvent) => {
     e.preventDefault();
     const clean = text.replace(/\s+/g, " ").trim();

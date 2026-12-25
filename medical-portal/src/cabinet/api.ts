@@ -19,13 +19,15 @@ const KNOWN: readonly string[] = ["wrong", "taken", "too_many", "signed_out", "c
 /** Longest wait for an answer; after that the request counts as offline and is repeated later. */
 const PATIENCE = 30_000;
 
-export async function call(path: string, body?: object): Promise<Record<string, unknown>> {
+/** `account` names the cabinet this page has open; the server refuses if the browser is now signed in to another. */
+export async function call(path: string, body?: object, account = "1"): Promise<Record<string, unknown>> {
   let res: Response;
   let data: Record<string, unknown>;
   try {
     res = await fetch(`/api/${path}`, {
       method: body ? "POST" : "GET",
-      ...(body && { body: JSON.stringify(body), headers: { "Content-Type": "application/json", "X-Cabinet": "1" } }),
+      ...(body && { body: JSON.stringify(body) }),
+      headers: { "X-Cabinet": account, ...(body && { "Content-Type": "application/json" }) },
       credentials: "same-origin",
       cache: "no-store",
       redirect: "error",
