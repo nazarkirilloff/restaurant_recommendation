@@ -5,7 +5,8 @@ import { MARKER_CATALOG } from "../data/markerCatalog";
 import type { ParsedWorkbook } from "../types";
 import { emptyWorkbook } from "./edit";
 import { readLabReport, type ReportRow, type TextItem } from "./labReport";
-import { foldName, matchRows, rangeDiffers } from "./matchMarker";
+import { foldName } from "./foldName";
+import { matchRows, rangeDiffers } from "./matchMarker";
 import { parseBytes } from "./parseFile";
 
 /** Lays rows out like a PDF page: one entry per line, cells at fixed columns. */

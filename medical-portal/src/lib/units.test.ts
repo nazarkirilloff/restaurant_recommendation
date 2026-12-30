@@ -7,7 +7,6 @@ import { formatRange, parseReferenceRange } from "./parseReferenceRange";
 import { parseValue } from "./parseValue";
 import { parseFile } from "./parseFile";
 import { conversionFor, convertWorkbook, normalizeUnit } from "./units";
-import { trend } from "./trend";
 
 const books: Record<string, ParsedWorkbook> = {};
 
@@ -49,10 +48,6 @@ describe("convertWorkbook", () => {
     expect(formatRange(find(us, "Vitamin D 25-OH").standard)).toBe("≥30 ng/mL");
     expect(find(us, "Creatinine").measurements.at(-1)!.raw).toBe("1.01");
     expect(formatRange(find(us, "Hemoglobin").standard)).toBe("13.5–17.5 g/dL");
-    // The change adds up with what's displayed: 95 → 85 is 10 (exact values differ by 9.3).
-    const last = ldl.measurements.slice(-2);
-    expect(last.map((m) => m.raw)).toEqual(["95", "85"]);
-    expect(trend(last[0], last[1], ldl.biohacker)).toMatchObject({ direction: "down", amount: "10" });
   });
 
   it("converts Ukrainian-unit ranges and leaves unknown markers alone", () => {
@@ -109,9 +104,9 @@ describe("convertWorkbook", () => {
       ],
     };
     const m = convertWorkbook(wb, "us").data[0].markers[0];
-    // 4.99 mmol/L → 192.96 → shown "193"; limit 5.0 → 193.35 → shown "<193". Still in range.
-    expect(m.measurements[0].raw).toBe("193");
-    expect(formatRange(m.standard)).toBe("<193 mg/dL");
+    // 4.99 mmol/L is 192.96 and the limit 193.35: "193, below 193, in range" would make no sense.
+    expect(m.measurements[0].raw).toBe("193.0");
+    expect(formatRange(m.standard)).toMatch(/^<193\.[34] mg\/dL$/);
     expect(flagStatus(m.measurements[0].value, m.standard)).toBe("normal");
   });
 

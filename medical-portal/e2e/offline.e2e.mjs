@@ -1,90 +1,81 @@
 #!/usr/bin/env node
-// Browser tests for the hosted page as an app: manifest, offline copy, updates.
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { createServer } from "node:http";
-import { createRequire } from "node:module";
+// The site as an app: manifest, offline copy, updates, repeat visits.
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { openPage, root, startSite, suite } from "./lib.mjs";
 
-const { chromium } = createRequire(import.meta.url)("playwright");
-const root = fileURLToPath(new URL("..", import.meta.url));
-const dist = (f) => readFileSync(join(root, "dist", f));
 const brand = JSON.parse(readFileSync(join(root, "src/brand.json"), "utf8"));
-const shots = process.env.SHOTS;
-const results = [];
-const check = (name, ok, detail = "") => results.push({ name, ok: !!ok, detail });
-const headers = Object.fromEntries([...dist("_headers").toString().matchAll(/^\s+([\w-]+):\s*(.+)$/gm)].map((m) => [m[1], m[2]]));
 
-let mode = "ok";
-const handler = (req, res) => {
-  const path = req.url.split("?")[0];
-  const send = (type, body, status = 200) => res.writeHead(status, { "Content-Type": type, ...headers }).end(body);
-  if (path === "/sw.js") send("text/javascript", dist("sw.js"));
-  else if (path === "/manifest.webmanifest") send("application/manifest+json", dist("manifest.webmanifest"));
-  else if (path === "/" && mode === "broken") send("text/html", "<title>Server error</title>", 500);
-  else if (path === "/" && mode === "new") send("text/html", "<title>New version</title>");
-  else if (path === "/") send("text/html; charset=utf-8", dist("index.html"));
-  else send("text/plain", "not found", 404);
-};
-let server = createServer(handler);
-const listen = (port) => new Promise((r) => server.listen(port, "127.0.0.1", r));
-const stop = () => new Promise((r) => (server.close(r), server.closeAllConnections()));
-await listen(0);
-const port = server.address().port;
-const app = `http://127.0.0.1:${port}/`;
+await suite("offline", async ({ check, browser }) => {
+  // A copy of the build that can be "redeployed".
+  const dist = mkdtempSync(join(tmpdir(), "analiznyk-dist-"));
+  cpSync(join(root, "dist"), dist, { recursive: true });
+  const page0 = readFileSync(join(dist, "index.html"), "utf8");
+  const sw0 = readFileSync(join(dist, "sw.js"), "utf8");
+  let site = await startSite({ dist });
+  const port = Number(new URL(site.url).port);
+  const stop = () => new Promise((ok) => { site.server.close(ok); site.server.closeAllConnections(); });
+  try {
+    const context = await browser.newContext({ locale: "en-GB", viewport: { width: 1280, height: 900 } });
+    const a = await openPage(context, site.url, { expect: /ERR_CONNECTION_REFUSED|Failed to load resource|ERR_FAILED/ });
+    const { page } = a;
+    const ready = () => page.evaluate(() => navigator.serviceWorker.ready.then((r) => r.active.state === "activated" || new Promise((ok) => (r.active.onstatechange = () => ok(true)))));
+    await ready();
+    const cdp = await context.newCDPSession(page);
+    const m = await cdp.send("Page.getAppManifest");
+    const { installabilityErrors: ie } = await cdp.send("Page.getInstallabilityErrors");
+    check("the browser accepts the manifest", JSON.parse(m.data || "{}").name === brand.en && m.errors.length === 0, JSON.stringify(m.errors));
+    check("the page can be installed", ie.filter((x) => x.errorId !== "in-incognito").length === 0, JSON.stringify(ie));
 
-const tmp = mkdtempSync(join(tmpdir(), "portal-offline-"));
-const context = await chromium.launchPersistentContext(tmp, { locale: "en-GB", viewport: { width: 1280, height: 900 } });
-try {
-  const page = await context.newPage();
-  const bad = [];
-  page.on("console", (m) => /Content.Security|Trusted Type|Manifest/i.test(m.text()) && bad.push(m.text().slice(0, 160)));
-  page.on("pageerror", (e) => bad.push(String(e).slice(0, 160)));
-  await page.goto(app);
-  await page.evaluate(() => navigator.serviceWorker.ready.then((r) => r.active.state === "activated" || new Promise((ok) => (r.active.onstatechange = ok))));
-  const cdp = await context.newCDPSession(page);
-  const m = await cdp.send("Page.getAppManifest");
-  const { installabilityErrors: ie } = await cdp.send("Page.getInstallabilityErrors");
-  check("the browser accepts the manifest", JSON.parse(m.data || "{}").name === brand.en && m.errors.length === 0, JSON.stringify(m.errors));
-  check("the page can be installed", ie.length === 0, JSON.stringify(ie));
+    const cached = () => page.evaluate(async () => { const out = []; for (const n of await caches.keys()) for (const r of await (await caches.open(n)).keys()) out.push(new URL(r.url).pathname); return out; });
+    check("the first visit keeps the site but not the big file readers", (await cached()).includes("/") && !(await cached()).some((x) => /(parse|pdf)\.worker/.test(x)), (await cached()).join());
+    await a.open("sample_lab_results.xlsx");
+    await a.loaded();
+    await page.waitForFunction(async () => { for (const n of await caches.keys()) if ((await (await caches.open(n)).keys()).some((r) => /parse\.worker/.test(r.url))) return true; });
 
-  const cached = () => page.evaluate(async () => (await (await caches.open("portal-page")).keys()).map((r) => r.url));
-  await page.goto(app); // second visit: a copy is kept
-  await page.waitForFunction(async () => (await (await caches.open("portal-page")).keys()).length === 1);
-  await stop();
-  await page.goto(app);
-  await page.setInputFiles("#file-input", join(root, "fixtures/sample_lab_results.xlsx"));
-  await page.getByRole("button", { name: "New file" }).waitFor({ timeout: 15_000 });
-  check("offline, the page opens and reads a file", true);
-  check("only the page is kept, never results", (await cached()).join() === app, (await cached()).join());
+    // Repeat visit: nothing but the page itself and the session question is asked for.
+    const asked = [];
+    site.server.on("request", (req) => asked.push(req.url));
+    await page.reload();
+    await page.waitForLoadState("networkidle");
+    check("a repeat visit downloads no code, styles or fonts again", !asked.some((x) => x.startsWith("/assets/")), asked.join());
 
-  server = createServer(handler);
-  await listen(port);
-  mode = "broken";
-  await page.goto(app);
-  await page.waitForTimeout(300);
-  await stop();
-  await page.goto(app);
-  check("a server error doesn't replace the copy", (await page.title()) === brand.en, await page.title());
+    await stop();
+    await page.reload();
+    await a.open("sample_lab_results.xlsx");
+    await a.loaded();
+    for (const s of ["Markers", "Trends", "Report", "Cabinet"]) await a.go(s);
+    await page.getByRole("button", { name: "Create a cabinet" }).waitFor();
+    check("offline, the site opens, reads a file and shows every screen", true);
+    await a.open("lab_report_uk.pdf");
+    await page.getByText("The PDF reader couldn't be loaded").waitFor();
+    check("a reader that isn't kept yet is said to be missing, not the file broken", true);
+    await page.keyboard.press("Escape");
+    check("only the site's own files are kept", (await cached()).every((x) => x === "/" || x === "/icon.svg" || x.startsWith("/assets/")), (await cached()).join());
 
-  server = createServer(handler);
-  await listen(port);
-  mode = "ok";
-  await page.goto(app);
-  await page.getByRole("button", { name: "Privacy and limits" }).click();
-  if (shots) await page.screenshot({ path: join(shots, "privacy.png") });
-  check("privacy information opens", await page.getByRole("dialog").getByText("What the website sees").isVisible());
-  mode = "new";
-  await page.goto(app);
-  check("online, a new version is shown at once", (await page.title()) === "New version", await page.title());
-  check("no violations, manifest warnings or errors", bad.length === 0, bad.join(" | "));
-} finally {
-  await context.close();
-  if (server.listening) await stop();
-  rmSync(tmp, { recursive: true, force: true });
-}
-const failed = results.filter((r) => !r.ok);
-for (const r of results) console.log(`${r.ok ? "✓" : "✗"} ${r.name}${!r.ok && r.detail ? ` — ${r.detail}` : ""}`);
-console.log(`\n${results.length - failed.length}/${results.length} offline checks passed`);
-process.exit(failed.length ? 1 : 0);
+    // A broken or hijacked answer doesn't replace the copy.
+    writeFileSync(join(dist, "index.html"), page0);
+    site = await startSite({ dist, port });
+    const real = site.server.listeners("request")[0];
+    let status = 500;
+    site.server.removeAllListeners("request");
+    site.server.on("request", (req, res) => (req.url === "/" && status ? res.writeHead(status, { "Content-Type": "text/html" }).end("<title>Broken</title>") : real(req, res)));
+    await page.reload();
+    await stop();
+    await page.goto(site.url);
+    check("a server error doesn't replace the copy", (await page.title()) === brand.en, await page.title());
+
+    // A new version arrives at once, and the old one is cleared later.
+    writeFileSync(join(dist, "index.html"), page0.replace(/<title>[^<]*<\/title>/, "<title>New</title>").replace("<div id=\"root\">", "<div id=\"root\" data-new>"));
+    writeFileSync(join(dist, "sw.js"), sw0.replace(/site-[0-9a-f]{12}/, "site-aaaaaaaaaaaa"));
+    site = await startSite({ dist, port });
+    await page.goto(site.url);
+    check("online, a new version is shown at once", (await page.locator("#root").getAttribute("data-new")) !== null);
+    check("the new version is kept too", await page.waitForFunction(async () => (await caches.keys()).includes("site-aaaaaaaaaaaa"), null, { timeout: 8_000 }).then(() => true, () => false));
+    check("no violations or errors", a.bad.length === 0, a.bad.join(" | "));
+  } finally {
+    if (site.server.listening) await stop();
+    rmSync(dist, { recursive: true, force: true });
+  }
+});

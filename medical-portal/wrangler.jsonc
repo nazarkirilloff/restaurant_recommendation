@@ -1,0 +1,23 @@
+// Hosting on Cloudflare: static files are served free of charge from the asset
+// store, only /api/* runs code. See README → Hosting for the first deployment.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "analiznyk",
+  "main": "server/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    // Create it with: npx wrangler d1 create analiznyk --jurisdiction eu
+    { "binding": "DB", "database_name": "analiznyk", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "server/migrations" }
+  ],
+  // Deletes expired sessions and guess counters.
+  "triggers": { "crons": ["17 3 * * *"] },
+  // Nothing about requests is recorded.
+  "observability": { "enabled": false },
+  "workers_dev": true,
+  "preview_urls": false
+}

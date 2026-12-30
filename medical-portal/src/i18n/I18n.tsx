@@ -19,7 +19,8 @@ function initialLang(): Lang {
     /* storage unavailable */
   }
   const nav = typeof navigator !== "undefined" ? navigator.language : "";
-  return /^uk\b/i.test(nav) ? "uk" : "en";
+  // Ukrainian is also the better guess for readers of Russian than English.
+  return /^(uk|ru|be)\b/i.test(nav) ? "uk" : "en";
 }
 
 export function I18nProvider({ children }: { children: ReactNode }) {

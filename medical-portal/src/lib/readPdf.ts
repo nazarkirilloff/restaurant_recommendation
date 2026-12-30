@@ -1,9 +1,9 @@
 import type { PdfText } from "../workers/pdf.worker";
-import PdfWorker from "../workers/pdf.worker?worker&inline";
+import PdfWorker from "../workers/pdf.worker?worker";
 import { LIMITS } from "./limits";
 import { readLabReport, type LabReport } from "./labReport";
 
-export type PdfError = "password" | "unreadable" | "scan" | "noRows" | "tooLarge";
+export type PdfError = "password" | "unreadable" | "scan" | "noRows" | "tooLarge" | "notLoaded";
 export type PdfResult = { ok: true; report: LabReport } | { ok: false; error: PdfError };
 
 const TIMEOUT_MS = 30_000;
@@ -12,9 +12,9 @@ const TIMEOUT_MS = 30_000;
 export async function readPdf(file: File): Promise<PdfResult> {
   if (file.size > LIMITS.maxBytes) return { ok: false, error: "tooLarge" };
   const bytes = await file.arrayBuffer();
-  const text = await new Promise<PdfText>((resolve) => {
+  const text = await new Promise<PdfText | { ok: false; reason: "notLoaded" }>((resolve) => {
     const w = new PdfWorker();
-    const done = (r: PdfText) => {
+    const done = (r: PdfText | { ok: false; reason: "notLoaded" }) => {
       clearTimeout(timer);
       w.terminate();
       resolve(r);
@@ -23,7 +23,8 @@ export async function readPdf(file: File): Promise<PdfResult> {
     w.onmessage = (e: MessageEvent<PdfText>) => done(e.data);
     w.onerror = (e) => {
       e.preventDefault();
-      done({ ok: false, reason: "unreadable" });
+      // A script that didn't arrive has no message; one that broke down has.
+      done({ ok: false, reason: e.message ? "unreadable" : "notLoaded" });
     };
     w.postMessage(bytes, [bytes]);
   });

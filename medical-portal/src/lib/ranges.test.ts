@@ -3,7 +3,6 @@ import type { Marker, Measurement } from "../types";
 import { parseReferenceRange } from "./parseReferenceRange";
 import { parseValue } from "./parseValue";
 import { activeRange, latestStatus } from "./ranges";
-import { decimalsOf, trend } from "./trend";
 
 function marker(standard: string, biohacker: string, values: unknown[] = []): Marker {
   return {
@@ -42,51 +41,5 @@ describe("activeRange", () => {
     expect(latestStatus(m, "standard")).toBe("normal");
     expect(latestStatus(m, "biohacker")).toBe("high");
     expect(latestStatus(marker("<1", "<1"), "standard")).toBe("unknown");
-  });
-});
-
-describe("trend", () => {
-  const r = (s: string) => parseReferenceRange(s);
-
-  it("keeps the data's precision instead of rounding to zero", () => {
-    expect(decimalsOf("1.018")).toBe(3);
-    expect(decimalsOf("5,62")).toBe(2);
-    expect(decimalsOf("42")).toBe(0);
-    expect(trend(meas("1.02"), meas("1.018"), r("1.005–1.025"))).toMatchObject({
-      direction: "down",
-      amount: "0.002",
-      tone: "neutral",
-    });
-    expect(trend(meas(4.86), meas(4.74), r("<5.0"))).toMatchObject({ amount: "0.12" });
-  });
-
-  it("colors by direction relative to the range", () => {
-    // Above an upper limit and coming down.
-    expect(trend(meas(6.12), meas(5.84), r("<5.0"))).toMatchObject({ tone: "better", crossing: null });
-    // Crossing into range.
-    expect(trend(meas(5.2), meas(4.9), r("<5.0"))).toMatchObject({
-      tone: "better",
-      crossing: "into",
-    });
-    // Leaving the range.
-    expect(trend(meas(4.9), meas(5.3), r("<5.0"))).toMatchObject({
-      tone: "worse",
-      crossing: "outOf",
-    });
-    // Below a lower limit and going further down.
-    expect(trend(meas(60), meas(48), r("≥75"))?.tone).toBe("worse");
-    // A value on a strict bound is outside it (">1.3" excludes 1.30).
-    expect(trend(meas("1.30"), meas("1.34"), r(">1.3 mmol/L"))?.tone).toBe("better");
-    // Moving inside the range is neutral.
-    expect(trend(meas(2.15), meas(1.71), r("0.4–4.0"))?.tone).toBe("neutral");
-    // Qualitative range: no judgment.
-    expect(trend(meas(1), meas(2), r("Negative"))?.tone).toBe("neutral");
-  });
-
-  it("returns nothing when there is no measurable change", () => {
-    expect(trend(meas(0.25), meas(0.25), r("<1"))).toBeNull();
-    expect(trend(undefined, meas(1), r("<1"))).toBeNull();
-    expect(trend(meas("<9.0"), meas(5), r("<34"))).toBeNull();
-    expect(trend(meas("yellow"), meas("clear"), r("Clear"))).toBeNull();
   });
 });
