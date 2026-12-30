@@ -24,14 +24,14 @@
     "xlsx": "file:vendor/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
-    "@fontsource-variable/golos-text": "^5.3.1",
-    "@fontsource/mulish": "^5.3.1",
-    "@types/node": "^22.20.5",
-    "@types/react": "^18.3.12",
-    "@types/react-dom": "^18.3.1",
-    "typescript": "^5.7.2",
-    "vite": "^8.3.5",
-    "vitest": "^5.1.0",
+    "@fontsource-variable/golos-text": "^6.0.1",
+    "@fontsource/mulish": "^6.0.2",
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2",
     "wrangler": "4.177.0"
   }
 }

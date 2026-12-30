@@ -1,6 +1,6 @@
 // Small drawings used everywhere. The twelve emblems live in one sprite file
 // that the browser caches; their colours come from the .sys-* classes.
-import type { CSSProperties } from "react";
+import type { JSX, CSSProperties } from "react";
 import sprite from "../assets/emblems.svg?url";
 import type { SystemKey } from "../lib/systems";
 import type { Tone, Verdict } from "../lib/rows";
